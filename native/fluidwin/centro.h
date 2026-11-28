@@ -84,6 +84,7 @@ inline auto Motore::creaPannello(HINSTANCE inst) -> bool {
 }
 
 inline auto Motore::apriPannello(int tipo) -> void {
+    if(nessunaScheda())controlView=activePresentation;
     const int slot = slotDiTipo(tipo);
     usa(1 - slot);
     const bool altraAperta = pannelloTipo != P_NESSUNO && !pChiusura;
@@ -356,6 +357,7 @@ inline auto Motore::posizionaPannello(double k) -> void {
 
 // restituisce false se il pannello si e' appena chiuso (niente da presentare)
 inline auto Motore::renderPannello() -> bool {
+    const double frame=dtFotogramma;ViewBinding binding(*this,controlView);dtFotogramma=frame;
     const double ora = adesso();
     double k;
     const bool posaInMoto = posDietro != posObj || chiudiAlle > 0;
@@ -2043,6 +2045,7 @@ inline auto Motore::elementoIn(float x, float y) const -> int {
 inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l) {
     Motore* d = gIstanza();
     if (!d) return DefWindowProcW(h, m, w, l);
+    ViewBinding binding(*d,d->controlView);
     // da qui in poi si lavora sulla scheda di questa finestra. Una finestra non ancora registrata (in creazione:
     // CreateWindowEx manda gia' dei messaggi) non deve scambiare niente
     if (h == d->altra.pannello) d->usa(1 - d->slotCorrente);

@@ -1290,7 +1290,9 @@ static HWND gGelatinaRiprova = nullptr;
 static void suInizioSpostamento(HWND h) {
     gInSpostamento = h;
     POINT pt; GetCursorPos(&pt);
-    if ((!impostazioni::valori().gelatina || !gMovimento) && !gelatinaDi(h)) return;   // gelatina spenta nelle impostazioni
+    if ((!impostazioni::valori().gelatina || !gMovimento) && !gelatinaDi(h)) {
+        logf("Jelly fallback hwnd=%p enabled=%d Windows-motion=%d",h,int(impostazioni::valori().gelatina),int(gMovimento));return;
+    }   // gelatina spenta nelle impostazioni
     // staccata da FluidWin un attimo fa (staccaPasso): e' gia' normale, ma il contenuto e' ancora impaginato da
     // ingrandita. Come per lo stacco di Windows, la gelatina parte 150 ms dopo lo stacco (LOCATIONCHANGE, gDaIngrandita)
     if (h == gStaccata) {
@@ -1901,7 +1903,9 @@ static DWORD WINAPI nascondiNata(LPVOID p) {
 }
 
 static void suCreata(HWND h) {
-    if (gPausa || !gGenioOk || !gMovimento || !impostazioni::valori().apertura || !finestraApp(h)) return;
+    if (gPausa || !gGenioOk || !gMovimento || !impostazioni::valori().apertura || !finestraApp(h)) {
+        if(finestraApp(h))logf("Open fallback hwnd=%p paused=%d GPU=%d Windows-motion=%d enabled=%d",h,int(gPausa),int(gGenioOk),int(gMovimento),int(impostazioni::valori().apertura));return;
+    }
     if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return;   // scheda staccata trascinando (browser): niente animazione
     // (layered di suo: alla creazione non si tocca, ci si pensa alla comparsa)
     if (gInAttesa.count(h) || GetPropW(h, PROP_NASCOSTA) || (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED)) return;
@@ -2162,7 +2166,9 @@ static const double DURATA_CHIUSURA = 0.30;
 static bool chiusureAttive() { for (const auto& c : gChiusure) if (c.t0 >= 0) return true; return false; }
 
 static bool preparaChiusura(HWND h) {
-    if (gPausa || !gGenioOk || !gMovimento || !impostazioni::valori().chiusura || !h || IsIconic(h) || !finestraApp(h) || schermoInteroAttivo()) return false;
+    if (gPausa || !gGenioOk || !gMovimento || !impostazioni::valori().chiusura || !h || IsIconic(h) || !finestraApp(h) || schermoInteroAttivo()) {
+        if(h&&finestraApp(h))logf("Close fallback hwnd=%p paused=%d GPU=%d Windows-motion=%d enabled=%d iconic=%d fullscreen=%d",h,int(gPausa),int(gGenioOk),int(gMovimento),int(impostazioni::valori().chiusura),int(IsIconic(h)),int(schermoInteroAttivo()));return false;
+    }
     for (auto& c : gChiusure) if (c.h == h) { c.tIntento = ora(); return true; }
     InfoFinestra* i = traccia(h);
     if (!i || !leggiRettangoli(h, *i)) return false;

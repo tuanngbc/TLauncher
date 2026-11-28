@@ -205,8 +205,9 @@ public:
             if(compositionBitmap){compositionBitmap->Release();compositionBitmap=nullptr;}
             if(SUCCEEDED(compositionSwap->ResizeBuffers(0,std::max(1,width),std::max(1,height),DXGI_FORMAT_UNKNOWN,0)))bindComposition();
         }else{
-            ID2D1HwndRenderTarget* hwndTarget=nullptr;
-            if(rt&&SUCCEEDED(rt->QueryInterface(IID_PPV_ARGS(&hwndTarget)))){hwndTarget->Resize(D2D1::SizeU(width,height));hwndTarget->Release();}
+            // This branch is created exclusively by CreateHwndRenderTarget;
+            // retain its concrete type without the missing MinGW UUID helper.
+            if(rt)static_cast<ID2D1HwndRenderTarget*>(rt)->Resize(D2D1::SizeU(width,height));
         }
     }
 

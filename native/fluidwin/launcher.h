@@ -496,6 +496,7 @@ inline auto Motore::prendiFuoco(HWND w) -> void {
 
 // Apre il launcher (o lo chiude, se e' gia' aperto): cresce dall'icona "App" del dock con un piccolo rimbalzo
 inline auto Motore::apriLauncher() -> void {
+    if(!lAperto)launcherView=activePresentation;
     if (!attivo) return;
     // anche sopra un gioco o un video a tutto schermo (tasto Win): il dock torna a disegnarsi mentre il launcher e' aperto
     if (nascostoSchermoIntero) schermoIntero(false);
@@ -795,6 +796,7 @@ inline auto Motore::disegnaIconaApp(const D2D1_RECT_F& r, float alfa, bool scuro
 
 // restituisce false se il launcher si e' appena chiuso
 inline auto Motore::renderLauncher() -> bool {
+    const double frame=dtFotogramma;ViewBinding binding(*this,launcherView);dtFotogramma=frame;
     // scala con una molla: apre con un piccolo rimbalzo (gelatina), rientra nell'icona rapida e senza
     // in chiusura lo stesso movimento all'indietro: rientra nell'icona con la molla e sfuma solo nell'ultimo tratto
     bool anim = molla(lScala, lVel, lChiusura ? 0.0 : 1.0, 240, lChiusura ? 0.8 : 0.55, 0.0005);
@@ -918,6 +920,7 @@ inline auto Motore::renderLauncher() -> bool {
 inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l) {
     Motore* d = gIstanza();
     if (!d) return DefWindowProcW(h, m, w, l);
+    ViewBinding binding(*d,d->launcherView);
     const float x = (float)GET_X_LPARAM(l), y = (float)GET_Y_LPARAM(l);
     switch (m) {
         case WM_LBUTTONDOWN: {

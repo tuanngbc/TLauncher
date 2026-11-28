@@ -1059,6 +1059,8 @@ private:
     }
 
     DockPresentation* activePresentation=nullptr;
+    DockPresentation* launcherView=nullptr;
+    DockPresentation* controlView=nullptr;
     std::vector<std::unique_ptr<DockPresentation>> extraDocks;
 #ifdef TLAUNCHER_NATIVE_CI
 public:
@@ -4467,6 +4469,10 @@ private:
     X(fmtOra) \
     X(fmtData) \
     X(fmtNome) \
+    X(fmtTitolo) \
+    X(fmtGrande) \
+    X(fmtVoce) \
+    X(fmtSotto) \
     X(pennello) \
     X(dropSopra) \
     X(antTimer) \
@@ -4501,7 +4507,7 @@ private:
 #undef COPY_VIEW_FIELD
             // Handles and presentation-owned resources must never alias primary.
             icone=vetro=vetroStato=vetroOra=nullptr;dc=nullptr;bersaglio=nullptr;pennello=nullptr;bTesta=nullptr;
-            testo=fmtOra=fmtData=fmtNome=nullptr;
+            testo=fmtOra=fmtData=fmtNome=fmtTitolo=fmtGrande=fmtVoce=fmtSotto=nullptr;
             mouseDentro=mouseSulDock=false;premuta=sopra=trascinata=-1;trascinando=false;
             lente=lenteVel=0;tiroX=tiroY=velTiroX=velTiroY=0;
             yNascosto=yNascostoI=velNascosto=velNascostoI=0;
@@ -4520,10 +4526,12 @@ private:
             POINT cursor{};GetCursorPos(&cursor);update(cursor,GetForegroundWindow(),GetTickCount64());
         }
         ~DockPresentation(){
+            if(owner->launcherView==this){ViewBinding binding(*owner,this);owner->nascondiLauncher();owner->launcherView=nullptr;}
+            if(owner->controlView==this){ViewBinding binding(*owner,this);owner->nascondiSchede();owner->controlView=nullptr;}
             vetro::fermaBattito(surface.fin,pulse);KillTimer(surface.fin,pulse);
             if(initialized)RevokeDragDrop(surface.fin);
             preview.chiudi();if(bTesta)bTesta->Release();
-            for(auto* format:{testo,fmtOra,fmtData,fmtNome})if(format)format->Release();
+            for(auto* format:{testo,fmtOra,fmtData,fmtNome,fmtTitolo,fmtGrande,fmtVoce,fmtSotto})if(format)format->Release();
             for(HWND h:{vetro,vetroStato,vetroOra})if(h)DestroyWindow(h);
             surface.chiudi();
         }
@@ -4564,6 +4572,11 @@ private:
                 format(d.fmtOra,d.fontTitoli,15,DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 format(d.fmtData,d.fontTesto,11.5f,DWRITE_FONT_WEIGHT_NORMAL);
                 format(d.fmtNome,d.fontTesto,11,DWRITE_FONT_WEIGHT_NORMAL);
+                format(d.fmtTitolo,d.fontTitoli,15,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                format(d.fmtGrande,d.fontTitoli,34,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                format(d.fmtVoce,d.fontTesto,13,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                format(d.fmtSotto,d.fontTesto,11.5f,DWRITE_FONT_WEIGHT_NORMAL);
+                for(auto* left:{d.fmtTitolo,d.fmtGrande,d.fmtVoce,d.fmtSotto})if(left)testi::allinea(left,DWRITE_TEXT_ALIGNMENT_LEADING);
                 fontDpi=d.dpi;
             }
         }
