@@ -360,6 +360,8 @@ static void tastiWin(WORD vk) {
 }
 
 class Motore {
+    struct DockPresentation;
+    struct ViewBinding;
 public:
     HWND icone = nullptr, vetro = nullptr, vetroStato = nullptr, vetroOra = nullptr;   // vetroOra: la capsula di data e ora
     bool attivo = false;
@@ -529,7 +531,7 @@ public:
     }
 
     // anteprime delle finestre sulle icone (impostazione "Anteprime delle finestre"; spenta: chiude quelle aperte)
-    void impostaAnteprime(bool a) { anteprimeAccese = a; if (!a) ant.chiudi(); }
+    void impostaAnteprime(bool a) { anteprimeAccese = a; if (!a) currentPreview().chiudi(); }
 
     // all'uscita, dopo chiudi: aspetta i thread del widget (vedi widget::Dati::ferma) e quello delle jump list
     // (jumplist::Indice::ferma), ognuno al massimo ms. false: almeno uno non ha finito
@@ -895,7 +897,7 @@ public:
         l = std::clamp(l, 0, 3);
         if (l == lato) return;
         if (!attivo) { lato = l; return; }   // (all'avvio lo legge inizializza)
-        chiudiTutte(); if (lAperto) chiudiLauncher(); ant.chiudi();
+        chiudiTutte(); if (lAperto) chiudiLauncher(); currentPreview().chiudi();
         // spazio riservato: si toglie dal bordo di prima e si rifa' su quello nuovo
         if (appbarOk) { const bool s = spazioRiservato; spazioRiservato = false; aggiornaAppbar(); spazioRiservato = s; }
         lato = l;
@@ -1049,400 +1051,13 @@ private:
         return true;
     }
 
-    // Per-display composition surface, sharing the primary D2D/D3D/DComp
-    // devices. An HWND render target paints an opaque rectangle around the
-    // magnified icons; use the same premultiplied composition path as main Dock.
-    struct DockSurface:vetro::Finestra {
-        Motore* owner=nullptr;
-        ID2D1DeviceContext* rt=nullptr;ID2D1SolidColorBrush* pen=nullptr;
-        IDXGISwapChain1* swap=nullptr;IDCompositionTarget* target=nullptr;
-        IDCompositionVisual* visual=nullptr;IDCompositionEffectGroup* effect=nullptr;ID2D1Bitmap1* bitmap=nullptr;
-        bool ready=false;double opacity=1;
-        bool bind(){
-            IDXGISurface* buffer=nullptr;
-            if(!swap||FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&buffer))))return false;
-            const auto properties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
-            const auto result=rt->CreateBitmapFromDxgiSurface(buffer,&properties,&bitmap);buffer->Release();
-            if(FAILED(result))return false;rt->SetTarget(bitmap);return true;
-        }
-        bool crea(const wchar_t* name,WNDPROC proc,void* state,bool activate,int corners,bool acrylic){
-            if(!vetro::Finestra::crea(name,proc,state,activate,corners,acrylic))return false;
-            if(vetro::Finestra::pen){vetro::Finestra::pen->Release();vetro::Finestra::pen=nullptr;}
-            if(vetro::Finestra::rt){vetro::Finestra::rt->Release();vetro::Finestra::rt=nullptr;}
-            SetWindowLongPtrW(fin,GWL_EXSTYLE,(GetWindowLongPtrW(fin,GWL_EXSTYLE)&~WS_EX_LAYERED)|WS_EX_NOREDIRECTIONBITMAP);
-            MARGINS margins{};DwmExtendFrameIntoClientArea(fin,&margins);
-            IDXGIDevice* device=nullptr;IDXGIAdapter* adapter=nullptr;IDXGIFactory2* factory=nullptr;
-            HRESULT result=owner->dev->QueryInterface(IID_PPV_ARGS(&device));
-            if(SUCCEEDED(result))result=device->GetAdapter(&adapter);
-            if(SUCCEEDED(result))result=adapter->GetParent(IID_PPV_ARGS(&factory));
-            DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=desc.Height=1;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
-            desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
-            desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
-            if(SUCCEEDED(result))result=factory->CreateSwapChainForComposition(owner->dev,&desc,nullptr,&swap);
-            if(factory)factory->Release();if(adapter)adapter->Release();if(device)device->Release();
-            if(FAILED(result))return false;
-            if(FAILED(owner->d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&rt))||
-               FAILED(owner->dcomp->CreateTargetForHwnd(fin,TRUE,&target))||
-               FAILED(owner->dcomp->CreateVisual(&visual))||FAILED(owner->dcomp->CreateEffectGroup(&effect)))return false;
-            visual->SetEffect(effect);visual->SetContent(swap);target->SetRoot(visual);
-            if(!bind()||FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(0,0,0,1),&pen)))return false;
-            ready=SUCCEEDED(owner->dcomp->Commit());return ready;
-        }
-        void posiziona(int x,int y,int w,int h){
-            SetWindowPos(fin,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE);
-            if(w==W&&h==H)return;W=w;H=h;ready=false;
-            if(rt)rt->SetTarget(nullptr);if(bitmap){bitmap->Release();bitmap=nullptr;}
-            if(swap&&SUCCEEDED(swap->ResizeBuffers(0,std::max(1,w),std::max(1,h),DXGI_FORMAT_UNKNOWN,0)))ready=bind();
-        }
-        void alfa(double alpha){if(opacity==alpha)return;opacity=alpha;if(effect){effect->SetOpacity(float(alpha));owner->dcomp->Commit();}}
-        bool inizia(float){
-            if(!ready||!rt||!pen)return false;
-            rt->BeginDraw();rt->SetTransform(D2D1::Matrix3x2F::Identity());rt->Clear(D2D1::ColorF(0,0,0,0));return true;
-        }
-        void finisci(){if(SUCCEEDED(rt->EndDraw())){swap->Present(1,0);owner->dcomp->Commit();}ValidateRect(fin,nullptr);}
-        void chiudi(){
-            ready=false;
-            if(target)target->SetRoot(nullptr);if(visual)visual->SetContent(nullptr);
-            if(owner&&owner->dcomp)owner->dcomp->Commit();
-            if(rt)rt->SetTarget(nullptr);
-            if(bitmap)bitmap->Release();if(pen)pen->Release();if(rt)rt->Release();
-            if(effect)effect->Release();if(visual)visual->Release();if(target)target->Release();if(swap)swap->Release();
-            bitmap=nullptr;pen=nullptr;rt=nullptr;effect=nullptr;visual=nullptr;target=nullptr;swap=nullptr;
-            vetro::Finestra::chiudi();
-        }
-    };
-    // Secondary presentations share every app record and pixel cache, while
-    // their geometry, mouse state and paint resources belong to each display.
-    struct ExtraDock {
-        Motore* owner;
-        HMONITOR display;
-        DockSurface surface;
-        RECT monitorRect{},bounds{},bar{},screenRect{},glassBounds{};int glassRadius=-1,glassAlpha=-1;
-        D2D1_ROUNDED_RECT shape{};
-        std::vector<std::pair<size_t,RECT>> slots,restSlots;
-        std::vector<std::wstring> identities;
-        std::unordered_map<std::wstring,ID2D1Bitmap*> bitmaps;
-        int hovered=-1,radius=-1,lastAlpha=-1;
-        bool dark=false,active=false,full=false;
-        ULONGLONG hoverAt=0,leftAt=0,revealUntil=0,last=0;
-        double collapsed=0,collapseVelocity=0,lens=0,lensVelocity=0,hidden=0,hideVelocity=0;
-        struct Pose {double x=0,y=0,size=0,vx=0,vy=0,vs=0;bool ready=false;};
-        std::unordered_map<std::wstring,Pose> poses;
-        anteprime::Anteprime preview;
-        HWND glass=nullptr;IDropTarget* drop=nullptr;
-        int pressed=-1;std::wstring pressedIdentity;POINT pressPoint{},dragPoint{};
-        bool dragging=false,moving=false;ULONGLONG previewAt=0,previewLeft=0;
-        static constexpr UINT pulse=71;
-        void wake(){vetro::battito(surface.fin,pulse);}
-        void initialize(){
-            const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(surface.fin,34,&noBorder,sizeof(noBorder));
-            glass=owner->creaVetro(GetModuleHandleW(nullptr));
-            drop=owner->extraDrop([this](POINT p){hovered=hit(p);wake();return hovered;},
-                [this]{hovered=-1;wake();});
-            if(FAILED(RegisterDragDrop(surface.fin,drop))){drop->Release();drop=nullptr;}
-            preview.scegli=[this](HWND h){if(IsWindow(h))owner->portaDavanti(h);};
-            preview.chiudiFinestra=[this](HWND h){if(!IsWindow(h))return;if(owner->preparaChiusura)owner->preparaChiusura(h);PostMessageW(h,WM_SYSCOMMAND,SC_CLOSE,0);};
-        }
-        void finishDrag(){
-            if(dragging){owner->ricordaOrdine();owner->salvaOrdineFissate();owner->dirty=true;}
-            dragging=false;pressed=-1;pressedIdentity.clear();
-            if(GetCapture()==surface.fin)ReleaseCapture();wake();
-        }
-        explicit ExtraDock(Motore* o,HMONITOR m):owner(o),display(m){surface.owner=o;}
-        ~ExtraDock(){vetro::fermaBattito(surface.fin,pulse);KillTimer(surface.fin,pulse);
-            if(drop){RevokeDragDrop(surface.fin);drop->Release();}preview.chiudi();
-            if(glass){DestroyWindow(glass);}
-            for(auto& [key,b]:bitmaps)b->Release();surface.chiudi();}
-        static RECT side(RECT r,int edge,int along,int offset,int width,int height){
-            if(edge==1)return {r.left+along,r.top+offset,r.left+along+width,r.top+offset+height};
-            if(edge==2)return {r.left+offset,r.top+along,r.left+offset+height,r.top+along+width};
-            if(edge==3)return {r.right-offset-height,r.top+along,r.right-offset,r.top+along+width};
-            return {r.left+along,r.bottom-offset-height,r.left+along+width,r.bottom-offset};
-        }
-        int hit(POINT p) const {
-            if(collapsed>.38)return -1;
-            for(const auto& [i,r]:slots)if(PtInRect(&r,p))return int(i);
-            return -1;
-        }
-        bool messaggio(HWND h,UINT m,WPARAM w,LPARAM l,LRESULT& result){
-            result=0;
-            if(m==WM_PAINT){draw();return true;}
-            if(m==WM_TIMER&&w==pulse){POINT p{};GetCursorPos(&p);update(p,GetForegroundWindow(),GetTickCount64());return true;}
-            if(m==WM_MOUSEACTIVATE){result=MA_NOACTIVATE;return true;}
-            if(m==WM_CAPTURECHANGED){finishDrag();return true;}
-            if(m==WM_MOUSELEAVE){hovered=-1;previewAt=0;wake();return true;}
-            if(m==WM_MOUSEMOVE||m==WM_LBUTTONDOWN||m==WM_LBUTTONUP||m==WM_RBUTTONUP){
-                POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&pt);
-                const int i=hit(pt);dragPoint=pt;
-                if(m==WM_MOUSEMOVE){
-                    TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};TrackMouseEvent(&track);
-                    if(i!=hovered){hovered=i;previewAt=GetTickCount64();}wake();
-                    if(pressed>=0){
-                        pressed=-1;
-                        for(size_t k=0;k<owner->voci.size();++k)if(owner->identita(owner->voci[k])==pressedIdentity){pressed=int(k);break;}
-                        if(pressed<0){finishDrag();return true;}
-                        if(!dragging&&owner->trascinabile(pressed)&&(std::abs(pt.x-pressPoint.x)>GetSystemMetrics(SM_CXDRAG)||std::abs(pt.y-pressPoint.y)>GetSystemMetrics(SM_CYDRAG))){dragging=true;preview.chiudi();}
-                        if(dragging&&i>=0&&i!=pressed){
-                            const auto [a,b]=owner->gruppo(pressed);
-                            if(size_t(i)>=a&&size_t(i)<b){std::swap(owner->voci[pressed],owner->voci[i]);pressed=i;owner->ricordaOrdine();owner->dirty=true;}
-                        }
-                    }return true;
-                }
-                if(m==WM_LBUTTONDOWN){pressed=i;pressPoint=pt;if(i>=0){pressedIdentity=owner->identita(owner->voci[i]);SetCapture(h);}wake();return true;}
-                if(m==WM_LBUTTONUP){const bool click=!dragging&&pressed==i;finishDrag();if(!click)return true;}
-                if(i<0||i>=int(owner->voci.size()))return true;
-                preview.chiudi();
-                if(m==WM_RBUTTONUP)owner->menu(i,pt);
-                else if(owner->voci[i].avvio==AVVIO_LAUNCHER||owner->voci[i].avvio==AVVIO_CONTROLLO)
-                    PostMessageW(owner->icone,WM_APP+66,WPARAM(i),reinterpret_cast<LPARAM>(display));
-                else owner->clic(i);
-                wake();return true;
-            }
-            return false;
-        }
-        void update(POINT cursor,HWND foreground,ULONGLONG now) {
-            MONITORINFO mi{sizeof(mi)};
-            if(!GetMonitorInfoW(display,&mi))return;
-            monitorRect=mi.rcMonitor;
-            auto& d=*owner;
-            const int edge=d.lato;
-            const bool vertical=edge>=2;
-            const float dp=vetro::dpiMonitor(display);surface.dpi=dp;
-            const double frame=std::clamp(last?double(now-last)/1000.:1./60.,.001,.05);
-            moving=false;
-            const int length=vertical?monitorRect.bottom-monitorRect.top:monitorRect.right-monitorRect.left;
-            const int pad=std::max(2,int(8*dp)),gap=std::max(2,int(d.distanzaIcone*dp)),margin=int(8*dp);
-            RECT oldBounds=bounds,oldBar=bar;
-            std::vector<std::wstring> keys;
-            std::unordered_set<std::wstring> sources;
-            size_t count=0;for(const auto& v:d.voci)if(!v.uscente)++count;
-            const int step=std::min(int(d.latoIcone*dp)+gap,std::max(1,(length-2*pad)/std::max(1,int(count))));
-            const int icon=std::max(1,step-std::min(gap,step/3)),thick=icon+2*pad;
-            const int span=std::max(1,std::min(length,int(count)*step+2*pad));
-            bounds=side(monitorRect,edge,(length-span)/2,margin,span,thick);
-            const int barWidth=std::min(length,std::max(1,int(d.barLength*dp)));
-            const int room=length-barWidth,inset=std::min(int(12*dp),room/2);
-            const int align=d.barAlignment==0?inset:d.barAlignment==2?room-inset:d.barAlignment==3?room*d.barOffset/100:room/2;
-            bar=side(monitorRect,edge,align,int(d.barInset*dp),barWidth,std::max(1,int(d.barThickness*dp)));
-            const bool lensInside=PtInRect(&bounds,cursor)||hit(cursor)>=0;
-            moving|=d.molla(lens,lensVelocity,lensInside&&!dragging?1.:0.,340,.72,.001,frame);
-            std::vector<float> sizes;float total=2.f*pad;
-            int n=0;
-            for(const auto& v:d.voci)if(!v.uscente){
-                const float center=(length-span)/2.f+pad+n++*step+icon*.5f;
-                const float mouse=float(vertical?cursor.y-monitorRect.top:cursor.x-monitorRect.left);
-                const float size=d.lensSize(float(icon),icon*INGRANDITE,mouse-center,lens);
-                sizes.push_back(size);total+=size+gap;
-            }
-            total=std::max(float(2*pad),total-gap);
-            bounds=side(monitorRect,edge,int((length-total)/2),margin,int(total),thick);
-            slots.clear();restSlots.clear();
-            std::unordered_set<std::wstring> livePoses;
-            int j=0;float along=(length-total)/2.f+pad;
-            const double time=adesso();
-            for(size_t i=0;i<d.voci.size();++i){const auto& v=d.voci[i];if(v.uscente)continue;
-                const auto identity=d.identita(v);livePoses.insert(identity);auto& pose=poses[identity];
-                restSlots.push_back({i,side(monitorRect,edge,(length-span)/2+pad+j*step,margin+pad,icon,icon)});
-                const float size=sizes[j++];double jump=0;
-                if(v.rimbalzoT0>=0&&time-v.rimbalzoT0>=0&&time-v.rimbalzoT0<=3){
-                    const double e=time-v.rimbalzoT0;jump=std::abs(std::sin(e*M_PI/.55))*icon*.45*std::exp(-e*.35);moving=true;
-                }
-                const double bounce=v.sobbalzoDopo>=0?time+v.sobbalzoDopo:v.sobbalzoT0;
-                if(bounce>=0&&time>=bounce&&time-bounce<=.6){const double e=time-bounce;jump+=std::abs(std::sin(e*M_PI/.2))*icon*.14*v.sobbalzoAmp*std::exp(-e*5.5);moving=true;}
-                RECT target=side(monitorRect,edge,int(along),margin+pad+int(jump),int(size),int(size));along+=size+gap;
-                if(dragging&&int(i)==pressed){const int dx=dragPoint.x-(target.left+target.right)/2,dy=dragPoint.y-(target.top+target.bottom)/2;OffsetRect(&target,dx,dy);}
-                if(!pose.ready){pose.x=target.left;pose.y=target.top;pose.size=size;pose.ready=true;}
-                moving|=d.molla(pose.x,pose.vx,target.left,340,.8,.05,frame);
-                moving|=d.molla(pose.y,pose.vy,target.top,340,.8,.05,frame);
-                moving|=d.molla(pose.size,pose.vs,size,340,.8,.05,frame);
-                slots.push_back({i,{LONG(std::lround(pose.x)),LONG(std::lround(pose.y)),LONG(std::lround(pose.x+pose.size)),LONG(std::lround(pose.y+pose.size))}});
-            }
-            std::erase_if(poses,[&](const auto& p){return !livePoses.count(p.first);});
-            j=0;
-            for(size_t i=0;i<d.voci.size();++i){const auto& v=d.voci[i];if(v.uscente)continue;
-                auto source=v.avvio==AVVIO_LAUNCHER?d.startSource:d.sorgenteIcona(v);
-                keys.push_back(source+L"|"+std::to_wstring(v.finestre.size()));
-                if(!source.empty())sources.insert(source);
-                if(!source.empty()&&!bitmaps.count(source)){
-                    if(surface.rt)if(auto pixels=appicons::peek(source,256)){
-                        ID2D1Bitmap* image=nullptr;
-                        surface.rt->CreateBitmap(D2D1::SizeU(pixels->w,pixels->h),pixels->bgra.data(),pixels->w*4,
-                            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED)),&image);
-                        if(image){bitmaps.emplace(source,image);dirtyBitmaps=true;}
-                    }
-                }
-            }
-            std::erase_if(bitmaps,[&](const auto& item){if(sources.count(item.first))return false;item.second->Release();return true;});
-            RECT window{},overlap{};
-            bool covered=false,fullscreen=false;
-            if(foreground&&d.finestraDaDock(foreground)&&!IsIconic(foreground)&&MonitorFromWindow(foreground,MONITOR_DEFAULTTONULL)==display&&GetWindowRect(foreground,&window)){
-                fullscreen=window.left<=mi.rcMonitor.left&&window.top<=mi.rcMonitor.top&&
-                    window.right>=mi.rcMonitor.right&&window.bottom>=mi.rcMonitor.bottom&&!IsZoomed(foreground);
-                covered=IsZoomed(foreground)||IntersectRect(&overlap,&bounds,&window);
-            }
-            const bool atEdge=PtInRect(&monitorRect,cursor)&&d.sulBordo(cursor,monitorRect);
-            const bool inside=PtInRect(&bounds,cursor)||hit(cursor)>=0||atEdge||preview.mouseSopra()||dragging;
-            if(inside){if(!hoverAt)hoverAt=now;leftAt=0;}else{hoverAt=0;if(!leftAt)leftAt=now;}
-            if((hoverAt&&now-hoverAt>=ULONGLONG(d.barOpenDelay))||now<revealUntil)active=true;
-            if(leftAt&&now-leftAt>=ULONGLONG(d.barCloseDelay)&&now>=revealUntil)active=false;
-            full=fullscreen;
-            const bool invisible=fullscreen&&!(d.visibilityMode==2&&d.barFullscreen);
-            const bool hide=invisible||(covered&&d.visibilityMode==1&&!active);
-            moving|=d.molla(hidden,hideVelocity,hide?1.:0.,hide?260:340,hide?.9:.42,.001,frame);
-            const double target=((fullscreen&&d.barFullscreen)||(d.visibilityMode==2&&covered&&!active))?1.:0.;
-            const double before=collapsed;
-            moving|=d.molla(collapsed,collapseVelocity,target,340,1.,.001,frame);
-            collapsed=std::clamp(collapsed,0.,1.);
-            last=now;full=fullscreen;
-            RECT next{};
-            const auto blend=[&](LONG a,LONG b){return LONG(std::lround(a+(b-a)*collapsed));};
-            next={blend(bounds.left,bar.left),blend(bounds.top,bar.top),blend(bounds.right,bar.right),blend(bounds.bottom,bar.bottom)};
-            // The surface covers the expanded area during motion so its icons fade instead of getting clipped early.
-            if(collapsed<1){
-                UnionRect(&next,&next,&bounds);
-                for(const auto& [i,r]:slots)UnionRect(&next,&next,&r);
-            }
-            const int slide=int((thick+margin)*hidden);
-            const int dx=edge==2?-slide:edge==3?slide:0,dy=edge==1?-slide:edge==0?slide:0;
-            OffsetRect(&next,dx,dy);
-            for(auto& [i,r]:slots)OffsetRect(&r,dx,dy);
-            const float corner=(d.dockRadius<0?raggio::vetro():d.dockRadius)*dp;
-            const int newRadius=std::max(0,int(std::lround(corner+(d.barRadius*dp-corner)*collapsed)));
-            bool repaint=moving||before!=collapsed||keys!=identities||!EqualRect(&oldBounds,&bounds)||!EqualRect(&oldBar,&bar)||dark!=d.temaScuro();
-            identities=std::move(keys);
-            if(dark!=d.temaScuro()){surface.aggiornaTema();dark=surface.scuro;}
-            if(!inside&&hovered!=-1){hovered=-1;repaint=true;}
-            if(!EqualRect(&next,&screenRect)||newRadius!=radius||!IsWindowVisible(surface.fin)){
-                screenRect=next;radius=newRadius;
-                const int w=next.right-next.left,h=next.bottom-next.top;
-                surface.posiziona(next.left,next.top,w,h);
-                repaint=true;
-            }
-            shape={{float(blend(bounds.left,bar.left)+dx-next.left),float(blend(bounds.top,bar.top)+dy-next.top),
-                    float(blend(bounds.right,bar.right)+dx-next.left),float(blend(bounds.bottom,bar.bottom)+dy-next.top)},float(radius),float(radius)};
-            const int alpha=int(std::lround(255*(d.opacita+(d.barOpacity/100.f-d.opacita)*collapsed)));
-            if(alpha!=lastAlpha){lastAlpha=alpha;surface.alfa(alpha/255.0);}
-            RECT glassRect{LONG(shape.rect.left+next.left),LONG(shape.rect.top+next.top),LONG(shape.rect.right+next.left),LONG(shape.rect.bottom+next.top)};
-            if(glass){
-                const int w=glassRect.right-glassRect.left,h=glassRect.bottom-glassRect.top;
-                if(!EqualRect(&glassBounds,&glassRect)||glassRadius!=radius){
-                    SetWindowPos(glass,surface.fin,glassRect.left,glassRect.top,w,h,SWP_NOACTIVATE);
-                    HRGN clip=radius?CreateRoundRectRgn(0,0,w,h,std::min(radius*2,w),std::min(radius*2,h)):CreateRectRgn(0,0,w,h);
-                    if(clip&&!SetWindowRgn(glass,clip,FALSE))DeleteObject(clip);
-                    glassBounds=glassRect;glassRadius=radius;
-                }
-                if(glassAlpha!=alpha){SetLayeredWindowAttributes(glass,0,BYTE(alpha),LWA_ALPHA);glassAlpha=alpha;}
-                if(repaint){BOOL theme=dark;DwmSetWindowAttribute(glass,20,&theme,sizeof(theme));}
-                if(IsWindowVisible(glass)!=(hidden<=.999))ShowWindow(glass,hidden>.999?SW_HIDE:SW_SHOWNOACTIVATE);
-            }
-            if(IsWindowVisible(surface.fin)!=(hidden<=.999))ShowWindow(surface.fin,hidden>.999?SW_HIDE:SW_SHOWNOACTIVATE);
-            if(hovered>=0&&size_t(hovered)<d.voci.size()&&pressed<0&&menu::aperti==0&&d.anteprimeAccese&&!d.voci[hovered].finestre.empty()){
-                if(!previewAt)previewAt=now;
-                if(now-previewAt>=500&&(!preview.aperta()||preview.icona()!=hovered)){
-                    for(const auto& [i,r]:slots)if(int(i)==hovered){
-                        const LONG inner=edge==0?r.top:edge==1?r.bottom:edge==2?r.right:r.left;
-                        preview.apri(d.finestreInOrdine(d.voci[i]),r,inner,mi.rcWork,int(i),surface.fin,edge);break;
-                    }
-                }else if(now-previewAt<500)moving=true;
-                previewLeft=0;
-            }else if(!preview.mouseSopra()){
-                if(!previewLeft)previewLeft=now;
-                if(now-previewLeft>=300)preview.chiudi();else if(preview.aperta())moving=true;
-            }
-            if(preview.aperta())preview.riconcilia();
-            if(moving)wake();else vetro::fermaBattito(surface.fin,pulse);
-            if(preview.aperta())SetTimer(surface.fin,pulse,100,nullptr);else KillTimer(surface.fin,pulse);
-            if(repaint||dirtyBitmaps){dirtyBitmaps=false;InvalidateRect(surface.fin,nullptr,FALSE);}
-        }
-        bool dirtyBitmaps=false;
-        void draw(){
-            if(!surface.inizia(0.f))return;
-            auto* rt=surface.rt;auto* brush=surface.pen;const float opacity=float(1-collapsed);
-            const auto color=owner->coloreAuto?(surface.scuro?D2D1::ColorF(.12f,.12f,.14f,.35f):D2D1::ColorF(1,1,1,.38f)):
-                D2D1::ColorF(owner->coloreFondo.r,owner->coloreFondo.g,owner->coloreFondo.b,.62f);
-            brush->SetColor(color);rt->FillRoundedRectangle(shape,brush);
-            brush->SetColor(surface.scuro?D2D1::ColorF(1,1,1,.14f):D2D1::ColorF(1,1,1,.75f));auto stroke=shape;stroke.rect.left+=.5f;stroke.rect.top+=.5f;stroke.rect.right-=.5f;stroke.rect.bottom-=.5f;
-            stroke.radiusX=std::max(0.f,stroke.radiusX-.5f);stroke.radiusY=stroke.radiusX;
-            rt->DrawRoundedRectangle(stroke,brush,1);
-            for(const auto& [i,r]:slots){
-                if(i>=owner->voci.size()||opacity<=0)continue;
-                const auto& v=owner->voci[i];
-                const auto key=v.avvio==AVVIO_LAUNCHER?owner->startSource:owner->sorgenteIcona(v);
-                D2D1_RECT_F local{float(r.left-screenRect.left),float(r.top-screenRect.top),float(r.right-screenRect.left),float(r.bottom-screenRect.top)};
-                if(v.avvio==AVVIO_LAUNCHER){
-                    const float padding=(local.right-local.left)*(1-owner->startScale/100.f)*.5f;
-                    local.left+=padding;local.top+=padding;local.right-=padding;local.bottom-=padding;
-                }
-                const float cx=(local.left+local.right)/2,cy=(local.top+local.bottom)/2;
-                if(int(i)==hovered){brush->SetColor(surface.inchiostro(.18f*opacity));rt->FillRoundedRectangle({local,5,5},brush);}
-                if(const auto f=bitmaps.find(key);f!=bitmaps.end())rt->DrawBitmap(f->second,local,opacity);
-                else if(v.avvio==AVVIO_LAUNCHER){
-                    brush->SetColor(D2D1::ColorF(.1f,.58f,.95f,opacity));
-                    const float q=(local.right-local.left)*.22f;
-                    for(float x:{cx-q-1,cx+1})for(float y:{cy-q-1,cy+1})rt->FillRectangle({x,y,x+q,y+q},brush);
-                }else if(v.avvio==AVVIO_CONTROLLO||v.avvio==AVVIO_CESTINO){
-                    auto* oldContext=owner->dc;auto* oldBrush=owner->pennello;const float oldDpi=owner->dpi;
-                    owner->dc=rt;owner->pennello=brush;owner->dpi=surface.dpi;
-                    if(v.avvio==AVVIO_CONTROLLO)owner->disegnaIconaControllo(local,opacity,surface.scuro);
-                    else owner->disegnaIconaCestino(local,opacity,surface.scuro,owner->dropSopra==int(i));
-                    owner->dc=oldContext;owner->pennello=oldBrush;owner->dpi=oldDpi;
-                }else{
-                    brush->SetColor(surface.inchiostro(.32f*opacity));rt->FillRoundedRectangle({local,5,5},brush);
-                }
-                if(!v.finestre.empty()){brush->SetColor(surface.inchiostro(opacity));rt->FillEllipse({{cx,local.bottom+2},2,2},brush);}
-            }
-            const auto revision=surface.giroRt;
-            surface.finisci();
-            if(revision!=surface.giroRt){for(auto& [key,b]:bitmaps)b->Release();bitmaps.clear();dirtyBitmaps=true;}
-        }
-    };
+    DockPresentation* activePresentation=nullptr;
+    std::vector<std::unique_ptr<DockPresentation>> extraDocks;
 #ifdef TLAUNCHER_NATIVE_CI
 public:
-    bool ciSecondaryPresentation(HMONITOR display,const std::function<bool(HWND,const std::wstring&)>& snapshot){
-        ExtraDock view(this,display);
-        if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<ExtraDock>,&view,false,1,false))return false;
-        view.surface.dpi=vetro::dpiMonitor(display);view.initialize();
-        const int oldMode=visibilityMode,oldEdge=lato,oldRadius=dockRadius;
-        struct Restore {Motore* d;int mode,edge,radius;~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;}} restore{this,oldMode,oldEdge,oldRadius};
-        visibilityMode=0;lato=0;
-        MONITORINFO mi{sizeof(mi)};GetMonitorInfoW(display,&mi);
-        POINT away{mi.rcMonitor.left+40,mi.rcMonitor.top+40};
-        SetCursorPos(away.x,away.y);
-        view.update(away,nullptr,GetTickCount64());
-        if(view.slots.empty())return false;
-        const auto rest=view.slots.front().second;
-        POINT point{(rest.left+rest.right)/2,(rest.top+rest.bottom)/2};
-        SetCursorPos(point.x,point.y);POINT local=point;ScreenToClient(view.surface.fin,&local);
-        SendMessageW(view.surface.fin,WM_MOUSEMOVE,0,MAKELPARAM(local.x,local.y));
-        auto pump=[&](int ms){const auto end=GetTickCount64()+ms;do{MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}Sleep(5);}while(GetTickCount64()<end);};
-        pump(650);
-        if(view.lens<.7||view.slots.front().second.right-view.slots.front().second.left<=rest.right-rest.left)return false;
-        if(!snapshot(view.surface.fin,L"secondary-hover"))return false;
-        SetCursorPos(away.x,away.y);view.hovered=-1;view.preview.chiudi();view.wake();pump(1000);
-        if(view.lens>.01)return false;
-        for(int corner:{0,8,24,64}){
-            dockRadius=corner;view.update(away,nullptr,GetTickCount64());pump(100);
-            for(bool dark:{false,true}){
-                view.surface.scuro=dark;view.draw();DwmFlush();
-                if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light")))return false;
-            }
-            view.collapsed=1;view.collapseVelocity=0;view.active=false;
-            // Snapshot the real collapsed composition at the settled endpoint.
-            view.shape.rect={0,0,float(view.bar.right-view.bar.left),float(view.bar.bottom-view.bar.top)};
-            view.shape.radiusX=view.shape.radiusY=float(barRadius)*view.surface.dpi;
-            view.surface.posiziona(view.bar.left,view.bar.top,view.bar.right-view.bar.left,view.bar.bottom-view.bar.top);
-            SetWindowPos(view.glass,view.surface.fin,view.bar.left,view.bar.top,view.bar.right-view.bar.left,view.bar.bottom-view.bar.top,SWP_NOACTIVATE);
-            for(bool dark:{false,true}){view.surface.scuro=dark;view.draw();DwmFlush();if(!snapshot(view.surface.fin,L"secondary-collapsed-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light")))return false;}
-            view.collapsed=0;view.glassBounds={};view.screenRect={};
-        }
-        view.update(away,nullptr,GetTickCount64());pump(1000);
-        if(view.moving)return false;
-        return true;
-    }
+    bool ciSecondaryPresentation(HMONITOR display,const std::function<bool(HWND,const std::wstring&)>& snapshot);
 private:
 #endif
-    std::vector<std::unique_ptr<ExtraDock>> extraDocks;
     void syncExtraDocks(){
         if(!attivo||displayMode!=4)return;
         std::vector<HMONITOR> displays;
@@ -1452,8 +1067,8 @@ private:
         std::erase_if(extraDocks,[&](const auto& view){return view->display==monitor||std::find(displays.begin(),displays.end(),view->display)==displays.end();});
         for(auto m:displays){
             if(m==monitor||std::any_of(extraDocks.begin(),extraDocks.end(),[&](const auto& view){return view->display==m;}))continue;
-            auto view=std::make_unique<ExtraDock>(this,m);
-            if(view->surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<ExtraDock>,view.get(),false,1,false)){
+            auto view=std::make_unique<DockPresentation>(this,m);
+            if(view->surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,view.get(),false,1,false,true,true)){
                 view->surface.dpi=vetro::dpiMonitor(m);view->initialize();extraDocks.push_back(std::move(view));
             }
         }
@@ -1465,8 +1080,14 @@ private:
         for(auto& view:extraDocks)view->update(point,foreground,now);
     }
     bool extraAnchor(HMONITOR m,size_t i,RECT& out){
-        for(auto& view:extraDocks)if(view->display==m&&!view->full)
-            for(const auto& [index,r]:view->restSlots)if(i==index){out=r;view->revealUntil=GetTickCount64()+1400;view->active=true;view->wake();return true;}
+        for(auto& view:extraDocks)if(view->display==m){
+            ViewBinding binding(*this,view.get());
+            const auto positions=posizioniRiposo();
+            if(i<positions.size()){
+                out=aSchermo({positions[i],yBaseRiposo()-S,positions[i]+S,yBaseRiposo()});
+                rivelaFino=adesso()+1.4;rivelato=true;dirty=true;view->wake();return true;
+            }
+        }
         return false;
     }
 
@@ -1698,7 +1319,7 @@ private:
         MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
         int tipo = 3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
-        raggio::registra(v);   // angoli: quelli dell'impostazione "Angoli" (anche cambiandola dopo)
+        const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
         BOOL niente = TRUE; DwmSetWindowAttribute(v, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         return v;
     }
@@ -1722,13 +1343,13 @@ private:
         sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         const HRESULT hsc = fab->CreateSwapChainForComposition(dev, &sd, nullptr, &sc);
         fab->Release();
-        if (FAILED(hsc) || FAILED(DCompositionCreateDevice(dd, __uuidof(IDCompositionDevice), (void**)&dcomp))) { dd->Release(); return false; }
+        if (FAILED(hsc) || !(dcomp=::vetro::compositionDevices().compositor)) { dd->Release(); return false; }
         if (FAILED(dcomp->CreateTargetForHwnd(icone, TRUE, &target)) || FAILED(dcomp->CreateVisual(&visual))) { dd->Release(); return false; }
         visual->SetContent(sc); target->SetRoot(visual); dcomp->Commit();
 
-        D2D1_FACTORY_OPTIONS fo{};
-        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, (void**)&f2d))) { dd->Release(); return false; }
-        const HRESULT hd2 = f2d->CreateDevice(dd, &d2dev);
+        if(FAILED(::fabbriche::d2d()->QueryInterface(IID_PPV_ARGS(&f2d)))){dd->Release();return false;}
+        dcomp->AddRef();d2dev=::vetro::compositionDevices().d2d;
+        const HRESULT hd2=d2dev?S_OK:E_FAIL;if(d2dev)d2dev->AddRef();
         dd->Release();
         if (FAILED(hd2) || FAILED(d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) return false;
         IDXGISurface* sup = nullptr;
@@ -2166,7 +1787,7 @@ private:
         premuta = -1;   // (da qui conta trascinata: niente clic al rilascio)
         const D2D1_RECT_F& r = voci[trascinata].rett;
         presa = r.right > r.left ? std::clamp((premutaX - r.left) / (r.right - r.left), 0.0f, 1.0f) : 0.5f;
-        ant.chiudi();
+        currentPreview().chiudi();
         if (registro) { char b[200]; snprintf(b, 200, "dock: trascino %ls", voci[trascinata].nome.c_str()); scrivi(b); }
         dirty = true;
     }
@@ -2371,8 +1992,8 @@ private:
     }
 
     void controllaBordo() {
-        controllaClicFuori();
-        if(displayMode==4)updateExtraDocks();
+        if(!activePresentation)controllaClicFuori();
+        if(displayMode==4&&!activePresentation)updateExtraDocks();
         if(displayMode==2&&!spostamento&&!lAperto&&nessunaScheda()&&!trascinando&&!menu::aperti){
             if(auto target=preferredDisplay();target&&target!=monitor)spostaVerso(target);
         }
@@ -2417,7 +2038,7 @@ private:
             // (pannello, impostazioni o anteprime delle finestre aperti: il dock resta su; le anteprime senza il dock
             // sotto restavano sospese a mezz'aria)
             // (anche durante il riordino delle icone: il mouse puo' salire, il dock non deve scendere, R20261120-013029-S2)
-            if (vicino || menu::aperti || lAperto || !nessunaScheda() || dockSu || ant.aperta() || trascinando) fuoriDal = -1;
+            if (vicino || menu::aperti || lAperto || !nessunaScheda() || dockSu || currentPreview().aperta() || trascinando) fuoriDal = -1;
             else if (fuoriDal < 0) fuoriDal = adesso();
             else if (adesso() - fuoriDal > (visibilityMode==2?barCloseDelay/1000.:.35)) { rivelato = false; fuoriDal = -1; dirty = true; }
         }
@@ -2510,11 +2131,11 @@ private:
         bool movimento = false;
 
         // comparsa e scomparsa delle icone
-        for (auto& v : voci) {
+        if(!activePresentation)for (auto& v : voci) {
             const double o = v.uscente ? 0.0 : 1.0;
             if (v.scala != o) { v.scala = verso(v.scala, o, 0.07); movimento = true; }
         }
-        for (size_t i = 0; i < voci.size();) {
+        if(!activePresentation)for (size_t i = 0; i < voci.size();) {
             if (voci[i].uscente && voci[i].scala <= 0) {
                 if (voci[i].icona) voci[i].icona->Release();
                 voci.erase(voci.begin() + i);
@@ -2551,7 +2172,7 @@ private:
             movimento = true;
         }
         // con un pannello del centro di controllo aperto (anche dal notch) il dock resta su; scende quando si chiude
-        const bool giu = spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu && !ant.aperta() && !trascinando && !menu::aperti);
+        const bool giu = spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu && !currentPreview().aperta() && !trascinando && !menu::aperti);
         if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
         else movimento |= molla(yNascosto, velNascosto, 0, 340, 0.42);
         const bool giuI = spostamento || (vuoleNascondersiI && !rivelatoI && nessunaScheda() && !dockSu);
@@ -2742,7 +2363,7 @@ private:
         // etichetta: nome dell'app, oppure descrizione dell'elemento di stato
         bool etichettaVoluta = false;
         // (non con le anteprime aperte: le coprirebbe, e il nome e' gia' nei loro titoli)
-        if (sopra >= 0 && premuta < 0 && !trascinando && !ant.aperta()) {
+        if (sopra >= 0 && premuta < 0 && !trascinando && !currentPreview().aperta()) {
             const Voce& v = voci[sopra];
             etichettaTesto = v.nome; etichettaCx = (v.rett.left + v.rett.right) / 2; etichettaTop = v.rett.top - 12 * dpi;
             etichettaVoluta = true;
@@ -2750,7 +2371,7 @@ private:
             etichettaTesto = descrizioneStato(statoSopra);
             etichettaCx = (rettStato[statoSopra].left + rettStato[statoSopra].right) / 2; etichettaTop = isola.top - 10 * dpi;
             etichettaVoluta = true;
-        } else if (mouseDentro && inTesta(mouseX, mouseY) && tastoPremuto == -1 && nessunaScheda() && !ant.aperta()) {
+        } else if (mouseDentro && inTesta(mouseX, mouseY) && tastoPremuto == -1 && nessunaScheda() && !currentPreview().aperta()) {
             // testa: titolo e artista del brano, "Timer", o i segni accesi
             const musica::Brano& br = notch.musicaOra();
             if (dentro(rettMus, mouseX, mouseY)) {
@@ -3727,18 +3348,20 @@ private:
     }
     // trascinamento di file sul dock: sul cestino si spostano nel Cestino di Windows (come trascinarli sull'icona del desktop)
     struct Bersaglio : IDropTarget {
-        Motore* d = nullptr; bool file = false, dynamic=false;ULONG refs=1;
+        Motore* d = nullptr; DockPresentation* presentation=nullptr; bool file = false, dynamic=false;ULONG refs=1;
         std::function<int(POINT)> presentationHit;
         std::function<void()> presentationLeave;
         HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, void** p) override { if (r == IID_IUnknown || r == IID_IDropTarget) { *p = this; return S_OK; } *p = nullptr; return E_NOINTERFACE; }
         ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
         ULONG STDMETHODCALLTYPE Release() override {const auto count=--refs;if(!count&&dynamic)delete this;return count;}
         HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* o, DWORD, POINTL pt, DWORD* e) override {
+            ViewBinding binding(*d,presentation);
             FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
             file = o && o->QueryGetData(&f) == S_OK;
             return DragOver(0, pt, e);
         }
         HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* e) override {
+            ViewBinding binding(*d,presentation);
             if(presentationHit){
                 const int i=presentationHit({pt.x,pt.y});
                 d->dropSopra=file&&i>=0&&size_t(i)<d->voci.size()&&d->voci[i].avvio==AVVIO_CESTINO&&(*e&DROPEFFECT_MOVE)?i:-1;
@@ -3755,8 +3378,9 @@ private:
             *e = c >= 0 ? DROPEFFECT_MOVE : DROPEFFECT_NONE;   // (aspetto del cursore: "sposta" nel Cestino)
             return S_OK;
         }
-        HRESULT STDMETHODCALLTYPE DragLeave() override { if(presentationLeave)presentationLeave(); d->dropSopra = -1; d->mouseDentro = false; d->mouseSulDock = false; d->sopra = -1; d->dirty = true; return S_OK; }
+        HRESULT STDMETHODCALLTYPE DragLeave() override { ViewBinding binding(*d,presentation); if(presentationLeave)presentationLeave(); d->dropSopra = -1; d->mouseDentro = false; d->mouseSulDock = false; d->sopra = -1; d->dirty = true; return S_OK; }
         HRESULT STDMETHODCALLTYPE Drop(IDataObject* o, DWORD k, POINTL pt, DWORD* e) override {
+            ViewBinding binding(*d,presentation);
             DragOver(k, pt, e);
             const bool cestino = d->dropSopra >= 0;
             DragLeave();
@@ -4401,6 +4025,7 @@ private:
     // finestre passano a quella (0,15 s); uscendo da icona e anteprime si chiudono dopo 0,3 s. Niente anteprime con un
     // tasto premuto, un menu aperto, il launcher o il centro di controllo aperti. Il controllo gira solo mentre serve
     anteprime::Anteprime ant;
+    anteprime::Anteprime& currentPreview(){return activePresentation?activePresentation->preview:ant;}
     bool anteprimeAccese = true, antTimer = false;
     int antCandidata = -1;
     double antSopraT = 0, antFuoriT = -1;
@@ -4416,9 +4041,9 @@ private:
     void apriAnteprime(int i) {
         if (i < 0 || i >= (int)voci.size()) return;
         const Voce& v = voci[i];
-        if (!ant.scegli) {
-            ant.scegli = [this](HWND h) { if (IsWindow(h)) portaDavanti(h); };
-            ant.chiudiFinestra = [this](HWND h) {
+        if (!currentPreview().scegli) {
+            currentPreview().scegli = [this](HWND h) { if (IsWindow(h)) portaDavanti(h); };
+            currentPreview().chiudiFinestra = [this](HWND h) {
                 if (!IsWindow(h)) return;
                 if (preparaChiusura) preparaChiusura(h);   // (foto per l'animazione di chiusura, come "Chiudi" del menu)
                 PostMessageW(h, WM_SYSCOMMAND, SC_CLOSE, 0);
@@ -4436,7 +4061,7 @@ private:
         const LONG cima = verticale() ? o.x + std::lround(pc.x) : o.y + std::lround(pc.y);
         MONITORINFO mi{}; mi.cbSize = sizeof(mi);
         if (!GetMonitorInfoW(MonitorFromPoint({(ic.left + ic.right) / 2, (ic.top + ic.bottom) / 2}, MONITOR_DEFAULTTONEAREST), &mi)) return;
-        ant.apri(finestreInOrdine(v), ic, cima, mi.rcWork, i, icone, lato);
+        currentPreview().apri(finestreInOrdine(v), ic, cima, mi.rcWork, i, icone, lato);
         antFuoriT = -1;
         if (registro) { char b[64]; snprintf(b, 64, "dock: anteprime di %zu finestre", v.finestre.size()); scrivi(b); }
     }
@@ -4448,14 +4073,14 @@ private:
         const bool conFinestre = s >= 0 && s < (int)voci.size() && !voci[s].uscente && !voci[s].finestre.empty() &&
                                  voci[s].avvio != AVVIO_LAUNCHER && voci[s].avvio != AVVIO_CONTROLLO;
         if (s != antCandidata) { antCandidata = s; antSopraT = ora; }
-        if (ant.aperta()) {
-            ant.riconcilia();   // (via le schede delle finestre chiuse, anche con il mouse sopra)
-            if (!ant.aperta()) return;
-            if (!libero) { ant.chiudi(); return; }
-            if (ant.mouseSopra() || s == ant.icona()) { antFuoriT = -1; return; }
+        if (currentPreview().aperta()) {
+            currentPreview().riconcilia();   // (via le schede delle finestre chiuse, anche con il mouse sopra)
+            if (!currentPreview().aperta()) return;
+            if (!libero) { currentPreview().chiudi(); return; }
+            if (currentPreview().mouseSopra() || s == currentPreview().icona()) { antFuoriT = -1; return; }
             if (conFinestre && ora - antSopraT > 0.15) { apriAnteprime(s); return; }   // un'altra icona: passa a quella
             if (antFuoriT < 0) antFuoriT = ora;
-            else if (ora - antFuoriT > 0.3) { ant.chiudi(); antFuoriT = -1; }
+            else if (ora - antFuoriT > 0.3) { currentPreview().chiudi(); antFuoriT = -1; }
             return;
         }
         if (anteprimeAccese && conFinestre && ora - antSopraT >= 0.5) { apriAnteprime(s); return; }
@@ -4524,7 +4149,7 @@ private:
     }
 
     void menu(int i, POINT pt) {
-        ant.chiudi();   // (il menu prende il posto delle anteprime)
+        currentPreview().chiudi();   // (il menu prende il posto delle anteprime)
         // Spazio vuoto del dock, launcher e centro di controllo: le impostazioni di FluidWin. Prima il tasto destro li'
         // non faceva niente, e le impostazioni si aprivano solo dal centro di controllo, dalla ricerca o dall'icona
         // nell'area di notifica (nascosta con la barra di Windows): difficili da trovare
@@ -4708,14 +4333,252 @@ private:
     }
 
     static LRESULT CALLBACK procVetro(HWND h, UINT m, WPARAM w, LPARAM l) {
-        if (m == WM_PAINT) { PAINTSTRUCT ps; HDC d = BeginPaint(h, &ps); FillRect(d, &ps.rcPaint, (HBRUSH)GetStockObject(BLACK_BRUSH)); EndPaint(h, &ps); return 0; }
+        if (m == WM_PAINT) { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
         if (m == WM_NCCALCSIZE && w) return 0;
         if (m == WM_NCHITTEST) return HTTRANSPARENT;
         if (m == WM_CLOSE) return 0;   // (Alt+F4 o un programma che chiede di chiudere: le finestre del dock restano)
         return DefWindowProcW(h, m, w, l);
     }
 
-    static LRESULT CALLBACK procIcone(HWND h, UINT m, WPARAM w, LPARAM l) {
+
+    // UI-thread presentation binding: one renderer/input/animation implementation
+    // operates on a monitor's state. Reentrant primary messages temporarily restore
+    // primary state. No duplicate app inventory, backend, icon cache or GPU device.
+#define TLAUNCHER_DOCK_VIEW_FIELDS(X) X(icone) \
+    X(vetro) \
+    X(vetroStato) \
+    X(vetroOra) \
+    X(dpi) \
+    X(S) \
+    X(M) \
+    X(PAD) \
+    X(GAP) \
+    X(MARGINE) \
+    X(RAGGIO) \
+    X(altezzaDock) \
+    X(schermo) \
+    X(W) \
+    X(H) \
+    X(dirty) \
+    X(inMovimento) \
+    X(nascostoSchermoIntero) \
+    X(vetroDaRiposizionare) \
+    X(appSchermoIntero) \
+    X(ultimoT) \
+    X(dtFotogramma) \
+    X(mouseDentro) \
+    X(mouseSulDock) \
+    X(mouseX) \
+    X(mouseY) \
+    X(lente) \
+    X(lenteVel) \
+    X(monitor) \
+    X(spostamento) \
+    X(bordoAltro) \
+    X(bordoAltroDa) \
+    X(vuoleNascondersiI) \
+    X(testaK) \
+    X(largTesta) \
+    X(testaMusica) \
+    X(testaTimer) \
+    X(testaSveglio) \
+    X(testaSilenzio) \
+    X(tSveglio) \
+    X(tSilenzio) \
+    X(kMus) \
+    X(kTim) \
+    X(vkMus) \
+    X(vkTim) \
+    X(vTestaK) \
+    X(pSv) \
+    X(vSv) \
+    X(pSi) \
+    X(vSi) \
+    X(pMu) \
+    X(vMu) \
+    X(pTi) \
+    X(vTi) \
+    X(scTesta) \
+    X(rettTesta) \
+    X(rettMus) \
+    X(rettTim) \
+    X(tastoTesta) \
+    X(tastoPremuto) \
+    X(evTesta) \
+    X(bTesta) \
+    X(versioneTesta) \
+    X(ultimaMusica) \
+    X(periodoTesta) \
+    X(dockGlassRadius) \
+    X(dockHitRadius) \
+    X(expandedLeft) \
+    X(expandedRight) \
+    X(barEntered) \
+    X(vuoleNascondersi) \
+    X(rivelato) \
+    X(rivelatoI) \
+    X(yNascosto) \
+    X(velNascosto) \
+    X(yNascostoI) \
+    X(velNascostoI) \
+    X(rivelaFino) \
+    X(fuoriDal) \
+    X(fuoriDalI) \
+    X(zonaDockL) \
+    X(zonaDockR) \
+    X(tiroX) \
+    X(tiroY) \
+    X(velTiroX) \
+    X(velTiroY) \
+    X(sopra) \
+    X(premuta) \
+    X(premutaX) \
+    X(trascinando) \
+    X(trascinata) \
+    X(presa) \
+    X(rettVetro) \
+    X(rettVetroStato) \
+    X(rettVetroOra) \
+    X(regioneDock) \
+    X(regioneIsola) \
+    X(regioneEtichetta) \
+    X(rettEtichetta) \
+    X(etichettaAlfa) \
+    X(etichettaTesto) \
+    X(etichettaCx) \
+    X(etichettaTop) \
+    X(pillolaControllo) \
+    X(pillolaOra) \
+    X(rettStato) \
+    X(isola) \
+    X(evidenza) \
+    X(statoSopra) \
+    X(statoPremuto) \
+    X(dc) \
+    X(pennello) \
+    X(dropSopra) \
+    X(antTimer) \
+    X(antCandidata) \
+    X(antSopraT) \
+    X(antFuoriT)
+
+    struct ItemGeometry {D2D1_RECT_F rect{};double offset=0;};
+    using ItemGeometryMap=std::unordered_map<std::wstring,ItemGeometry>;
+    ItemGeometryMap primaryGeometry;
+    struct ViewBinding {
+        Motore& owner;DockPresentation* previous;
+        ViewBinding(Motore& d,DockPresentation* next):owner(d),previous(d.activePresentation){owner.activateView(next);}
+        ~ViewBinding(){owner.activateView(previous);}
+    };
+    struct DockPresentation {
+        Motore* owner;HMONITOR display;
+        vetro::Finestra surface;
+        anteprime::Anteprime preview;
+        Bersaglio drop;
+#define DECLARE_VIEW_FIELD(name) decltype(Motore::name) name;
+        TLAUNCHER_DOCK_VIEW_FIELDS(DECLARE_VIEW_FIELD)
+#undef DECLARE_VIEW_FIELD
+        ItemGeometryMap geometry;
+        bool initialized=false;
+        static constexpr UINT pulse=71;
+        template<class T>static void copyField(T& out,const T& in){out=in;}
+        template<class T,size_t N>static void copyField(T (&out)[N],const T (&in)[N]){std::copy(std::begin(in),std::end(in),std::begin(out));}
+        explicit DockPresentation(Motore* d,HMONITOR m):owner(d),display(m){
+#define COPY_VIEW_FIELD(name) copyField(name,d->name);
+            TLAUNCHER_DOCK_VIEW_FIELDS(COPY_VIEW_FIELD)
+#undef COPY_VIEW_FIELD
+            // Handles and presentation-owned resources must never alias primary.
+            icone=vetro=vetroStato=vetroOra=nullptr;dc=nullptr;pennello=nullptr;bTesta=nullptr;
+            mouseDentro=mouseSulDock=false;premuta=sopra=trascinata=-1;trascinando=false;
+            lente=lenteVel=0;tiroX=tiroY=velTiroX=velTiroY=0;
+            yNascosto=yNascostoI=velNascosto=velNascostoI=0;
+            rettVetro=rettVetroStato=rettVetroOra=regioneDock=regioneIsola=regioneEtichetta={};
+            expandedLeft=expandedRight=0;dockGlassRadius=-1;antTimer=false;antCandidata=-1;
+            etichettaAlfa=0;etichettaTesto.clear();ultimoT=adesso();dirty=true;inMovimento=false;
+            monitor=display;spostamento=bordoAltro=nullptr;
+        }
+        void initialize(){
+            icone=surface.fin;dc=surface.compositionContext;pennello=surface.pen;
+            vetro=owner->creaVetro(GetModuleHandleW(nullptr));
+            vetroStato=owner->creaVetro(GetModuleHandleW(nullptr));
+            vetroOra=owner->creaVetro(GetModuleHandleW(nullptr));
+            drop.d=owner;drop.presentation=this;
+            RegisterDragDrop(surface.fin,&drop);initialized=true;
+            POINT cursor{};GetCursorPos(&cursor);update(cursor,GetForegroundWindow(),GetTickCount64());
+        }
+        ~DockPresentation(){
+            vetro::fermaBattito(surface.fin,pulse);KillTimer(surface.fin,pulse);
+            if(initialized)RevokeDragDrop(surface.fin);
+            preview.chiudi();if(bTesta)bTesta->Release();
+            for(HWND h:{vetro,vetroStato,vetroOra})if(h)DestroyWindow(h);
+            surface.chiudi();
+        }
+        void swapState(){
+#define SWAP_VIEW_FIELD(name) std::swap(owner->name,name);
+            TLAUNCHER_DOCK_VIEW_FIELDS(SWAP_VIEW_FIELD)
+#undef SWAP_VIEW_FIELD
+        }
+        void wake(){if(surface.fin)vetro::battito(surface.fin,pulse);}
+        bool messaggio(HWND h,UINT m,WPARAM w,LPARAM l,LRESULT& result){
+            if(!initialized)return false;
+            ViewBinding binding(*owner,this);
+            if(m==WM_PAINT){paint(adesso());ValidateRect(h,nullptr);result=0;return true;}
+            if(m==WM_TIMER&&(w==pulse||w==TIMER_BORDO)){
+                POINT cursor{};GetCursorPos(&cursor);update(cursor,GetForegroundWindow(),GetTickCount64());result=0;return true;
+            }
+            if(m==WM_DISPLAYCHANGE||m==WM_DPICHANGED){owner->dirty=true;wake();result=0;return true;}
+            result=procIconeBound(h,m,w,l);
+            if(owner->dirty||owner->inMovimento)wake();return true;
+        }
+        void layout(){
+            MONITORINFO mi{sizeof(mi)};if(!GetMonitorInfoW(display,&mi))return;
+            auto& d=*owner;d.schermo=mi.rcMonitor;d.monitor=display;
+            d.dpi=vetro::dpiMonitor(display);surface.dpi=d.dpi;
+            d.S=d.latoIcone*d.dpi;d.M=d.S*INGRANDITE;d.PAD=8*d.dpi;
+            d.GAP=d.distanzaIcone*d.dpi;d.MARGINE=8*d.dpi;d.RAGGIO=raggio::vetro()*d.dpi;
+            d.altezzaDock=d.S+2*d.PAD;d.W=d.lunghezzaBordo();
+            d.H=int(std::ceil(d.altezzaDock+d.MARGINE+d.M-d.S+64*d.dpi));
+            auto origin=d.origine();surface.posiziona(origin.x,origin.y,d.finW(),d.finH());
+        }
+        void paint(double time){
+            auto& d=*owner;d.dtFotogramma=std::clamp(time-d.ultimoT,1./240,1./30);d.ultimoT=time;
+            d.render(time);d.controllaGpu(surface.compositionSwap->Present(0,0));
+            d.dcomp->Commit();d.dirty=false;
+        }
+        void update(POINT cursor,HWND foreground,ULONGLONG){
+            if(!initialized)return;
+            ViewBinding binding(*owner,this);auto& d=*owner;layout();
+            RECT box{};GetWindowRect(surface.fin,&box);
+            if(!PtInRect(&box,cursor)&&GetCapture()!=surface.fin){d.mouseDentro=false;d.mouseSulDock=false;}
+            RECT full{};d.appSchermoIntero=foreground&&MonitorFromWindow(foreground,MONITOR_DEFAULTTONULL)==display&&
+                !IsZoomed(foreground)&&GetWindowRect(foreground,&full)&&
+                full.left<=d.schermo.left&&full.top<=d.schermo.top&&full.right>=d.schermo.right&&full.bottom>=d.schermo.bottom;
+            d.controllaFinestre();d.controllaBordo();
+            // Only the material opacity changes; the content surface stays at 1.
+            const float phase=d.visibilityMode==2?float(std::clamp(d.yNascosto/(d.altezzaDock+d.MARGINE+6*d.dpi),0.,1.)):0;
+            const BYTE alpha=BYTE(std::lround(255*(d.opacita+(d.barOpacity/100.f-d.opacita)*phase)));
+            for(HWND h:{d.vetro,d.vetroStato,d.vetroOra})SetLayeredWindowAttributes(h,0,alpha,LWA_ALPHA);
+            ShowWindow(surface.fin,d.attivo&&!d.nascostoSchermoIntero?SW_SHOWNOACTIVATE:SW_HIDE);
+            if(d.attivo&&(d.dirty||d.inMovimento))paint(adesso());
+            if(d.dirty||d.inMovimento)wake();else vetro::fermaBattito(surface.fin,pulse);
+        }
+    };
+    void activateView(DockPresentation* next){
+        if(activePresentation==next)return;
+        auto storeGeometry=[&](ItemGeometryMap& out){out.clear();for(auto& item:voci)out[identita(item)]={item.rett,item.dx};};
+        auto loadGeometry=[&](const ItemGeometryMap& source){for(auto& item:voci){auto it=source.find(identita(item));
+            item.rett=it==source.end()?D2D1_RECT_F{}:it->second.rect;item.dx=it==source.end()?0:it->second.offset;}};
+        if(activePresentation){storeGeometry(activePresentation->geometry);activePresentation->swapState();loadGeometry(primaryGeometry);}
+        if(next){storeGeometry(primaryGeometry);next->swapState();loadGeometry(next->geometry);}
+        activePresentation=next;
+    }
+
+#undef TLAUNCHER_DOCK_VIEW_FIELDS
+    static LRESULT CALLBACK procIcone(HWND h,UINT m,WPARAM w,LPARAM l){
+        Motore* d=gIstanza();if(!d)return DefWindowProcW(h,m,w,l);
+        ViewBinding binding(*d,nullptr);return procIconeBound(h,m,w,l);
+    }
+    static LRESULT CALLBACK procIconeBound(HWND h, UINT m, WPARAM w, LPARAM l) {
         Motore* d = gIstanza();
         if (!d) return DefWindowProcW(h, m, w, l);
         switch (m) {
@@ -4753,14 +4616,14 @@ private:
                 return 0;
             case WM_LBUTTONDOWN: {
                 float x = 0, y = 0; d->logico((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l), x, y);
-                if (d->inTesta(x, y)) { d->tastoPremuto = d->tastoTestaIn(x, y); if (d->tastoPremuto < 0) d->tastoPremuto = -2; d->ant.chiudi(); d->dirty = true; return 0; }   // musica e timer
+                if (d->inTesta(x, y)) { d->tastoPremuto = d->tastoTestaIn(x, y); if (d->tastoPremuto < 0) d->tastoPremuto = -2; d->currentPreview().chiudi(); d->dirty = true; return 0; }   // musica e timer
                 if (d->sullIsola(x, y)) d->statoPremuto = d->statoInPunto(x, y);
                 else {
                     d->premuta = d->iconaInPunto(x, y);
                     // (cattura: il trascinamento segue il mouse anche se esce un poco dal dock)
                     if (d->premuta >= 0) { d->premutaX = x; SetCapture(h); }
                 }
-                d->ant.chiudi();   // (clic su un'icona: le anteprime se ne vanno)
+                d->currentPreview().chiudi();   // (clic su un'icona: le anteprime se ne vanno)
                 d->dirty = true; return 0;
             }
             case WM_LBUTTONUP: {
@@ -4824,16 +4687,71 @@ private:
             case WM_NOTIFICHE_LETTE: d->notificheLette(); return 0;
             case WM_APPBAR: if (w == ABN_POSCHANGED && d->appbarOk) d->aggiornaAppbar(); return 0;   // un'altra appbar si e' spostata
             case WM_LAVORO_FATTO: { if (!consegna::riprendi(h, m, (const void*)l)) return 0; Sottofondo* s = (Sottofondo*)l; s->applica(); delete s; return 0; }
-            case WM_APP+66: {
-                auto m=reinterpret_cast<HMONITOR>(l);MONITORINFO mi{sizeof(mi)};
-                if(d->displayMode==4&&GetMonitorInfoW(m,&mi)){d->cambiaSchermo(m);d->clic(int(w));}
-                return 0;
-            }
             case WM_DISPLAYCHANGE: d->cambiaSchermo(); return 0;
         }
         return DefWindowProcW(h, m, w, l);
     }
 };
+
+#ifdef TLAUNCHER_NATIVE_CI
+inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function<bool(HWND,const std::wstring&)>& snapshot){
+    DockPresentation view(this,display);
+    if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,&view,false,1,false,true,true))return false;
+    view.initialize();
+    const int oldMode=visibilityMode,oldEdge=lato,oldRadius=dockRadius;
+    const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;
+    struct Restore {Motore* d;int mode,edge,radius;bool autohide,color,dark;D2D1_COLOR_F tint;
+        ~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;d->autoNascondi=autohide;d->coloreAuto=color;d->fondoScuro=dark;d->coloreFondo=tint;}
+    }restore{this,oldMode,oldEdge,oldRadius,oldAuto,oldColor,oldDark,oldTint};
+    visibilityMode=0;lato=0;autoNascondi=false;
+    {ViewBinding binding(*this,&view);nascostoSchermoIntero=false;dirty=true;}
+    MONITORINFO mi{sizeof(mi)};GetMonitorInfoW(display,&mi);
+    POINT away{mi.rcMonitor.left+40,mi.rcMonitor.top+40};SetCursorPos(away.x,away.y);
+    auto pump=[&](int ms){const auto end=GetTickCount64()+ms;do{MSG message;
+        while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+        view.update(away,GetForegroundWindow(),GetTickCount64());Sleep(5);
+    }while(GetTickCount64()<end);};
+    pump(500);
+    RECT rest{};
+    {ViewBinding binding(*this,&view);if(voci.empty())return false;const auto positions=posizioniRiposo();
+        rest=aSchermo({positions[0],yBaseRiposo()-S,positions[0]+S,yBaseRiposo()});}
+    POINT point{(rest.left+rest.right)/2,(rest.top+rest.bottom)/2};SetCursorPos(point.x,point.y);
+    POINT local=point;ScreenToClient(view.surface.fin,&local);
+    SendMessageW(view.surface.fin,WM_MOUSEMOVE,0,MAKELPARAM(local.x,local.y));pump(650);
+    {ViewBinding binding(*this,&view);if(lente<.7||voci.front().rett.right-voci.front().rett.left<=S)return false;}
+    if(!snapshot(view.surface.fin,L"secondary-hover"))return false;
+    SetCursorPos(away.x,away.y);SendMessageW(view.surface.fin,WM_MOUSELEAVE,0,0);pump(1000);
+    {ViewBinding binding(*this,&view);if(lente>.01)return false;}
+    for(int corner:{0,8,24,64})for(bool dark:{false,true}){
+        ciAppearance(corner,dark);
+        {ViewBinding binding(*this,&view);dirty=true;}
+        pump(90);DwmFlush();
+        if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light")))return false;
+        // Validate the actual premultiplied render target, including transparent
+        // pixels outside the silhouette. A black rectangle has nonzero alpha.
+        std::vector<UINT> pixels;SIZE size{};
+        {ViewBinding binding(*this,&view);
+            render(adesso());if(!::vetro::readCompositionPixels(dc,pixels,size))return false;
+            const auto origin=origine();RECT shape=rettVetro;OffsetRect(&shape,-origin.x,-origin.y);
+            if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy)return false;
+            for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24)return false;
+            size_t visible=0;for(UINT pixel:pixels){const auto alpha=pixel>>24;
+                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha)return false;
+                if(alpha>240)++visible;
+            }
+            if(visible<32)return false; // Icons must not inherit background opacity.
+        }
+    }
+    // Drive the same visibility transition from an actual maximized source.
+    HWND source=GetForegroundWindow();if(!source||!IsWindow(source))return false;
+    visibilityMode=2;autoNascondi=true;ShowWindow(source,SW_MAXIMIZE);pump(1600);
+    {ViewBinding binding(*this,&view);if(ciCollapse()<.999)return false;}
+    if(!snapshot(view.surface.fin,L"secondary-collapsed"))return false;
+    ShowWindow(source,SW_RESTORE);pump(1600);
+    {ViewBinding binding(*this,&view);if(ciCollapse()>.001||inMovimento)return false;}
+    return true;
+}
+#endif
 
 } // namespace dock
 

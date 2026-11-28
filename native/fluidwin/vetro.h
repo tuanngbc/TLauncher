@@ -9,6 +9,10 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <d2d1.h>
+#include <d2d1_1.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
+#include "gpu.h"
 #include <dwrite.h>
 #include <string>
 #include <vector>
@@ -19,6 +23,51 @@
 #include "testi.h"   // lingua dell'interfaccia (per tutte le finestre di vetro)
 
 namespace vetro {
+// Borrowed on the UI thread; initialized by Dock before Stage is configured.
+struct CompositionDevices {ID3D11Device* gpu=nullptr;ID2D1Device* d2d=nullptr;IDCompositionDevice* compositor=nullptr;};
+inline CompositionDevices& compositionDevices(){
+    static CompositionDevices devices=[] {
+        CompositionDevices value;value.gpu=gpu::condivisa().dev;if(!value.gpu)return value;
+        IDXGIDevice* dxgi=nullptr;ID2D1Factory1* factory=nullptr;
+        if(SUCCEEDED(value.gpu->QueryInterface(IID_PPV_ARGS(&dxgi)))){
+            if(SUCCEEDED(fabbriche::d2d()->QueryInterface(IID_PPV_ARGS(&factory)))){
+                factory->CreateDevice(dxgi,&value.d2d);factory->Release();
+            }
+            DCompositionCreateDevice(dxgi,IID_PPV_ARGS(&value.compositor));dxgi->Release();
+        }
+        return value;
+    }();
+    return devices;
+}
+
+
+#ifdef TLAUNCHER_NATIVE_CI
+inline bool readCompositionPixels(ID2D1DeviceContext* context,std::vector<UINT>& pixels,SIZE& size){
+    ID2D1Image* image=nullptr;ID2D1Bitmap1* bitmap=nullptr;IDXGISurface* surface=nullptr;
+    ID3D11Texture2D* texture=nullptr;ID3D11Texture2D* staging=nullptr;
+    context->GetTarget(&image);if(!image)return false;
+    HRESULT hr=image->QueryInterface(IID_PPV_ARGS(&bitmap));image->Release();
+    if(SUCCEEDED(hr))hr=bitmap->GetSurface(&surface);
+    if(bitmap)bitmap->Release();
+    if(SUCCEEDED(hr))hr=surface->QueryInterface(IID_PPV_ARGS(&texture));if(surface)surface->Release();
+    if(FAILED(hr))return false;
+    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.MiscFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    auto& device=gpu::condivisa();hr=device.dev->CreateTexture2D(&desc,nullptr,&staging);
+    if(SUCCEEDED(hr)){
+        device.ctx->CopyResource(staging,texture);D3D11_MAPPED_SUBRESOURCE map{};
+        hr=device.ctx->Map(staging,0,D3D11_MAP_READ,0,&map);
+        if(SUCCEEDED(hr)){
+            size={LONG(desc.Width),LONG(desc.Height)};pixels.resize(size_t(desc.Width)*desc.Height);
+            for(UINT y=0;y<desc.Height;++y)memcpy(pixels.data()+size_t(y)*desc.Width,
+                static_cast<const BYTE*>(map.pData)+size_t(y)*map.RowPitch,size_t(desc.Width)*4);
+            device.ctx->Unmap(staging,0);
+        }
+        staging->Release();
+    }
+    texture->Release();return SUCCEEDED(hr);
+}
+#endif
 
 inline bool temaScuro() {
     DWORD v = 1, n = sizeof(v);
@@ -73,7 +122,14 @@ class Finestra {
 public:
     HWND fin = nullptr;
     ID2D1Factory* f2d = nullptr;
-    ID2D1HwndRenderTarget* rt = nullptr;
+    ID2D1RenderTarget* rt = nullptr;
+    ID2D1DeviceContext* compositionContext=nullptr;
+    IDXGISwapChain1* compositionSwap=nullptr;
+    IDCompositionTarget* compositionTarget=nullptr;
+    IDCompositionVisual* compositionVisual=nullptr;
+    IDCompositionEffectGroup* compositionEffect=nullptr;
+    ID2D1Bitmap1* compositionBitmap=nullptr;
+    bool composed=false;
     ID2D1SolidColorBrush* pen = nullptr;
     IDWriteFactory* fdw = nullptr;
     const wchar_t* fam = L"Segoe UI Variable Text";
@@ -83,22 +139,27 @@ public:
 
     // angoli: preferenza di DWM (1 = squadrati, 2 = arrotondati, 3 = piccoli); attivabile: prende la tastiera
     // inCima: sempre sopra le altre finestre (indicatori, pannelli); senza, e' una finestra normale (impostazioni)
-    bool crea(const wchar_t* classe, WNDPROC proc, void* io, bool attivabile, int angoli = 2, bool acrilico = true, bool inCima = true) {
+    bool crea(const wchar_t* classe, WNDPROC proc, void* io, bool attivabile, int angoli = 2, bool acrilico = true, bool inCima = true, bool alphaComposition = false) {
         WNDCLASSW wc{};
         if (!GetClassInfoW(GetModuleHandleW(nullptr), classe, &wc)) {
             wc = {}; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = classe;
             wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
             RegisterClassW(&wc);
         }
-        DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | (inCima ? WS_EX_TOPMOST : 0);
+        composed=alphaComposition;
+        DWORD ex = (composed?WS_EX_NOREDIRECTIONBITMAP:WS_EX_LAYERED) | WS_EX_TOOLWINDOW | (inCima ? WS_EX_TOPMOST : 0);
         if (!attivabile) ex |= WS_EX_NOACTIVATE;
         fin = CreateWindowExW(ex, classe, L"TLauncher", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), io);
         if (!fin) return false;
-        SetLayeredWindowAttributes(fin, 0, 0, LWA_ALPHA);
+        if(!composed)SetLayeredWindowAttributes(fin, 0, 0, LWA_ALPHA);
         scuro = temaScuro();
-        MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(fin, &mg);
+        MARGINS mg{composed?0:-1,composed?0:-1,composed?0:-1,composed?0:-1}; DwmExtendFrameIntoClientArea(fin, &mg);
+        if(composed){
+            const COLORREF none=0xfffffffe;DwmSetWindowAttribute(fin,34,&none,sizeof(none));
+            const int disabled=1;DwmSetWindowAttribute(fin,DWMWA_NCRENDERING_POLICY,&disabled,sizeof(disabled));
+        }
         BOOL sc = scuro; DwmSetWindowAttribute(fin, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &sc, sizeof(sc));
-        int tipo = acrilico ? 3 : 1; DwmSetWindowAttribute(fin, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &tipo, sizeof(tipo));
+        int tipo = !composed&&acrilico ? 3 : 1; DwmSetWindowAttribute(fin, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &tipo, sizeof(tipo));
         if (angoli == 2) raggio::registra(fin);   // angoli normali: quelli dell'impostazione "Angoli" (anche cambiandola dopo)
         else DwmSetWindowAttribute(fin, DWMWA_WINDOW_CORNER_PREFERENCE, &angoli, sizeof(angoli));
         BOOL niente = TRUE; DwmSetWindowAttribute(fin, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
@@ -112,7 +173,7 @@ public:
         // superficie subito (1x1): una finestra creata e mai mostrata, senza superficie, teneva il thread
         // occupato al 100% e bloccava i timer di FluidWin finche' non compariva la prima volta
         W = H = 1; creaRt();
-        if (!rt) { DestroyWindow(fin); fin = nullptr; return false; }
+        if (!rt||!pen) { chiudi(); return false; }
         return true;
     }
 
@@ -128,12 +189,26 @@ public:
         dpi = dpiMonitor(mon);
         if (w != W || h != H || !rt) {
             W = w; H = h;
-            if (rt) rt->Resize(D2D1::SizeU(W, H));
+            if (rt) resizeTarget(W,H);
             else creaRt();
         }
     }
 
-    void alfa(double k) { SetLayeredWindowAttributes(fin, 0, (BYTE)std::lround(std::clamp(k, 0.0, 1.0) * 255), LWA_ALPHA); }
+    void alfa(double k) {
+        k=std::clamp(k,0.0,1.0);
+        if(composed){if(compositionEffect){compositionEffect->SetOpacity(float(k));compositionDevices().compositor->Commit();}}
+        else SetLayeredWindowAttributes(fin,0,(BYTE)std::lround(k*255),LWA_ALPHA);
+    }
+    void resizeTarget(int width,int height){
+        if(composed){
+            compositionContext->SetTarget(nullptr);
+            if(compositionBitmap){compositionBitmap->Release();compositionBitmap=nullptr;}
+            if(SUCCEEDED(compositionSwap->ResizeBuffers(0,std::max(1,width),std::max(1,height),DXGI_FORMAT_UNKNOWN,0)))bindComposition();
+        }else{
+            ID2D1HwndRenderTarget* hwndTarget=nullptr;
+            if(rt&&SUCCEEDED(rt->QueryInterface(IID_PPV_ARGS(&hwndTarget)))){hwndTarget->Resize(D2D1::SizeU(width,height));hwndTarget->Release();}
+        }
+    }
 
     IDWriteTextFormat* formato(float pt, DWRITE_FONT_WEIGHT peso = DWRITE_FONT_WEIGHT_NORMAL,
                                DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING, bool aCapo = false) {
@@ -184,7 +259,9 @@ public:
     }
 
     void finisci() {
-        if (rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) { pen->Release(); pen = nullptr; rt->Release(); rt = nullptr; creaRt(); giroRt++; }
+        const HRESULT result=rt->EndDraw();
+        if(composed){if(SUCCEEDED(result)){compositionSwap->Present(1,0);compositionDevices().compositor->Commit();}}
+        else if (result == (HRESULT)D2DERR_RECREATE_TARGET) { pen->Release(); pen = nullptr; rt->Release(); rt = nullptr; creaRt(); giroRt++; }
         ValidateRect(fin, nullptr);
     }
 
@@ -196,6 +273,17 @@ public:
     float raggio() const { return raggio::vetro() * dpi; }
 
     void chiudi() {
+        if(compositionTarget)compositionTarget->SetRoot(nullptr);
+        if(compositionVisual)compositionVisual->SetContent(nullptr);
+        if(composed&&compositionDevices().compositor)compositionDevices().compositor->Commit();
+        if(compositionContext)compositionContext->SetTarget(nullptr);
+        if(compositionBitmap)compositionBitmap->Release();
+        if(compositionEffect)compositionEffect->Release();
+        if(compositionVisual)compositionVisual->Release();
+        if(compositionTarget)compositionTarget->Release();
+        if(compositionSwap)compositionSwap->Release();
+        compositionBitmap=nullptr;compositionEffect=nullptr;compositionVisual=nullptr;
+        compositionTarget=nullptr;compositionSwap=nullptr;compositionContext=nullptr;
         if (pen) pen->Release();
         if (rt) rt->Release();
 
@@ -206,10 +294,44 @@ public:
     }
 
 private:
+    bool bindComposition(){
+        IDXGISurface* surface=nullptr;
+        if(FAILED(compositionSwap->GetBuffer(0,IID_PPV_ARGS(&surface))))return false;
+        auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+        const HRESULT result=compositionContext->CreateBitmapFromDxgiSurface(surface,&props,&compositionBitmap);
+        surface->Release();if(FAILED(result))return false;
+        compositionContext->SetTarget(compositionBitmap);return true;
+    }
     void creaRt() {
+        if(composed){
+            auto& devices=compositionDevices();if(!devices.gpu||!devices.d2d||!devices.compositor)return;
+            IDXGIDevice* dxgi=nullptr;IDXGIAdapter* adapter=nullptr;IDXGIFactory2* factory=nullptr;
+            HRESULT result=devices.gpu->QueryInterface(IID_PPV_ARGS(&dxgi));
+            if(SUCCEEDED(result))result=dxgi->GetAdapter(&adapter);
+            if(SUCCEEDED(result))result=adapter->GetParent(IID_PPV_ARGS(&factory));
+            DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=std::max(1,W);desc.Height=std::max(1,H);
+            desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
+            desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
+            desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+            if(SUCCEEDED(result))result=factory->CreateSwapChainForComposition(devices.gpu,&desc,nullptr,&compositionSwap);
+            if(factory)factory->Release();if(adapter)adapter->Release();if(dxgi)dxgi->Release();
+            if(FAILED(result))return;
+            if(FAILED(devices.d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&compositionContext)))return;
+            rt=compositionContext;
+            if(FAILED(devices.compositor->CreateTargetForHwnd(fin,TRUE,&compositionTarget))||
+               FAILED(devices.compositor->CreateVisual(&compositionVisual))||
+               FAILED(devices.compositor->CreateEffectGroup(&compositionEffect))||!bindComposition())return;
+            compositionVisual->SetContent(compositionSwap);compositionVisual->SetEffect(compositionEffect);
+            compositionTarget->SetRoot(compositionVisual);devices.compositor->Commit();
+            rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            rt->CreateSolidColorBrush(D2D1::ColorF(0,0,0,1),&pen);return;
+        }
+        ID2D1HwndRenderTarget* hwndTarget=nullptr;
         f2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(std::max(1, W), std::max(1, H))), &rt);
+                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(std::max(1, W), std::max(1, H))), &hwndTarget);
+        rt=hwndTarget;
         if (rt) {
             rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);   // sul vetro il ClearType farebbe aloni colorati
             // superficie e pennello vanno in coppia: senza pennello niente superficie (prima inizia() la dava per buona

@@ -200,6 +200,11 @@ class Manager {
             r=0;
             switch(m) {
                 case WM_PAINT: owner->draw(*this); return true;
+                case WM_NCHITTEST: {
+                    POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&point);
+                    if(!hidden&&owner->settings.background==0&&owner->settings.railOpacity==0&&hit(point)<0){r=HTTRANSPARENT;return true;}
+                    break;
+                }
                 case WM_MOUSEACTIVATE: r=MA_NOACTIVATE; return true;
                 case WM_MOUSEMOVE: {
                     if(hidden) { hidden=false; owner->layout(*this); }
@@ -341,6 +346,28 @@ public:
     size_t windowCount() const {return windows.size();}
     size_t railCount() const {return rails.size();}
 #ifdef TLAUNCHER_NATIVE_CI
+    bool ciProjectionPixels(bool right,int sw,int sh,std::vector<UINT>& pixels,SIZE& size){
+        const auto saved=settings;
+        struct Restore{Manager* manager;Settings settings;~Restore(){manager->settings=settings;}} restore{this,saved};
+        settings.right=right;settings.background=0;settings.cardOpacity=0;
+        vetro::Finestra glass;
+        struct Close{vetro::Finestra& glass;~Close(){glass.chiudi();}} close{glass};
+        if(!glass.crea(L"TLauncher.Native.StageProjectionFixture",DefWindowProcW,nullptr,false,1,false,true,true))return false;
+        glass.posiziona(0,0,360,220);
+        if(!glass.inizia(0))return false;
+        glass.rt->EndDraw();
+        if(!vetro::readCompositionPixels(glass.compositionContext,pixels,size))return false;
+        for(UINT pixel:pixels)if(pixel)return false; // Empty rail has exact zero alpha.
+        std::vector<UINT> source(size_t(sw)*sh);
+        for(int y=0;y<sh;++y)for(int x=0;x<sw;++x)source[size_t(y)*sw+x]=((x/16+y/16)&1)?0xffeeeeee:0xff2567d9;
+        Card card;card.rect={20,20,340,200};card.windows.push_back({});
+        if(FAILED(glass.rt->CreateBitmap(D2D1::SizeU(sw,sh),source.data(),sw*4,
+            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED)),&card.bitmap)))return false;
+        if(!glass.inizia(0))return false;
+        drawProjection(glass,card,false,false,1);
+        if(FAILED(glass.rt->EndDraw()))return false;
+        return vetro::readCompositionPixels(glass.compositionContext,pixels,size);
+    }
     size_t ciThumbnailCount()const{size_t n=0;for(const auto&r:rails)for(const auto&c:r->cards)if(c.thumbnail)n++;return n;}
     bool ciCapturePending()const{return capture!=nullptr;}
     bool ciAnimating()const{for(const auto&r:rails)if(r->animating)return true;return false;}
@@ -381,11 +408,10 @@ private:
         for(auto m:monitors) {
             if(settings.monitor!=2&&m!=chosen) continue;
             auto r=std::make_unique<Rail>(this);r->monitor=m;
-            if(!r->glass.crea(L"TLauncher.Native.Stage",vetro::procedura<Rail>,r.get(),false,2,settings.background==1&&settings.railOpacity>0)) continue;
+            if(!r->glass.crea(L"TLauncher.Native.Stage",vetro::procedura<Rail>,r.get(),false,2,settings.background==1&&settings.railOpacity>0,true,true)) continue;
             const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(r->glass.fin,34,&noBorder,sizeof(noBorder));
             if(settings.background==0&&settings.railOpacity==0){
-                // Keep the extended alpha surface; removing it turns transparent
-                // D2D pixels black on some DWM configurations.
+                // The premultiplied composition surface owns alpha; no whole-rail frame.
                 const int noNonClient=1;DwmSetWindowAttribute(r->glass.fin,2,&noNonClient,sizeof(noNonClient));
                 const int square=1;DwmSetWindowAttribute(r->glass.fin,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
             }
@@ -598,16 +624,21 @@ private:
             const RECT fit=aspectFit(source.width,source.height,face);
             const float width=float(card.rect.right-card.rect.left),height=float(card.rect.bottom-card.rect.top);
             if(!IsRectEmpty(&fit)&&width>0&&height>0) {
-                const float u0=(fit.left-card.rect.left)/width,u1=(fit.right-card.rect.left)/width;
-                const float v0=(fit.top-card.rect.top)/height,v1=(fit.bottom-card.rect.top)/height;
-                const int strips=std::clamp(int((fit.right-fit.left)/2),24,120);
-                for(int index=0;index<strips;++index) {
-                    const float a=float(index)/strips,b=float(index+1)/strips;
-                    const float left=u0+(u1-u0)*a,right=u0+(u1-u0)*b,mid=(left+right)*.5f;
-                    const D2D1_RECT_F sample{a*source.width,0,b*source.width,float(source.height)};
-                    glass.rt->DrawBitmap(card.bitmap,{project.project(left,v0).x,project.project(mid,v0).y,
-                        project.project(right,v1).x+.15f,project.project(mid,v1).y},alpha,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,&sample);
-                }
+                // One homogeneous texture draw. D2D divides x/y by w per sample;
+                // no strip boundaries or source-rectangle rounding can create seams.
+                const float k=Projection::depth;
+                const float a=(settings.right?-k:k)/width;
+                const float b=settings.right?1+k*card.rect.right/width:1-k*card.rect.left/width;
+                const float near=float(settings.right?card.rect.right:card.rect.left);
+                const float center=(card.rect.top+card.rect.bottom)*.5f;
+                const D2D1_MATRIX_4X4_F perspective{
+                    near*a+1+k,center*a,0,a,
+                    0,1,0,0,
+                    0,0,1,0,
+                    near*(b-1-k),center*(b-1),0,b};
+                if(glass.compositionContext)glass.compositionContext->DrawBitmap(card.bitmap,
+                    D2D1::RectF(float(fit.left),float(fit.top),float(fit.right),float(fit.bottom)),
+                    alpha,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,nullptr,&perspective);
             }
         }
         glass.pen->SetColor(active?D2D1::ColorF(.31f,.66f,1,alpha):D2D1::ColorF(.72f,.77f,.85f,(hovered?.55f:.24f)*alpha));

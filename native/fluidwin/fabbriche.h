@@ -8,13 +8,13 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <d2d1.h>
+#include <d2d1_1.h>
 #include <dwrite.h>
 
 namespace fabbriche {
 
 inline ID2D1Factory* d2d() {
-    static ID2D1Factory* f = [] { ID2D1Factory* x = nullptr; D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &x); return x; }();
+    static ID2D1Factory* f = [] { ID2D1Factory1* x = nullptr; D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &x); return x; }();
     return f;
 }
 

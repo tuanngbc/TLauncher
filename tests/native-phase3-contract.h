@@ -96,7 +96,7 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
     if(!EqualRect(&monitor.rcWork,&unchanged.rcWork))return 164;
     gDock.schermoIntero(2);
     if(!gDock.ciSecondaryPresentation(MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST),[&](HWND h,const std::wstring& name){return phase3Snapshot(h,evidence/(L"phase3-"+name+L".bmp"));}))return 198;
-    report<<"SECONDARY_PRESENTATION_REAL_HWND_HOVER_MAGNIFICATION_SETTLES=PASS\nSECONDARY_RADIUS_LIGHT_DARK_EXPANDED_COLLAPSED_SCREENSHOTS=EXPORTED\nPHYSICAL_DUAL_MONITOR_OWNER_UAT=PENDING\n";
+    report<<"SECONDARY_PRESENTATION_REAL_HWND_HOVER_MAGNIFICATION_SETTLES=PASS\nSECONDARY_RENDER_TARGET_ALPHA_AND_CONTENT_INDEPENDENCE=PASS\nSECONDARY_RADIUS_LIGHT_DARK_EXPANDED_COLLAPSED_SCREENSHOTS=EXPORTED\nPHYSICAL_DUAL_MONITOR_OWNER_UAT=PENDING\n";
     gDock.chiudi();const ULONGLONG restoredUntil=GetTickCount64()+3000;
     do{ciPump(50);GetMonitorInfoW(MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST),&unchanged);}while(!EqualRect(&originalWork,&unchanged.rcWork)&&GetTickCount64()<restoredUntil);
     if(!EqualRect(&originalWork,&unchanged.rcWork))return 165;
@@ -141,19 +141,27 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         clock.frozen={2026,9,1,28,23,58,0,0};
         const int locale=testi::lingua().load();
         for(const auto lang:{testi::INGLESE,testi::VIETNAMITA})for(int scale:{70,100,140}){
-            testi::lingua()=lang;appearance.scale=scale;clock.configure(appearance,false,true);
+            testi::lingua()=lang;appearance.language=lang==testi::VIETNAMITA?1:2;appearance.scale=scale;clock.configure(appearance,false,true);
             const auto window=clock.ciHandle();
             if(!window){testi::lingua()=locale;return 190;}
-            if(clock.ciFaces.size()!=3||_wcsicmp(clock.ciFaces[0].c_str(),L"Steelfish Rg")||_wcsicmp(clock.ciFaces[2].c_str(),L"la Compagnie des Ombres"))return 195;
+            if(clock.ciFaces.size()!=3||_wcsicmp(clock.ciFaces[0].c_str(),L"Steelfish Rg"))return 195;
+            if(lang==testi::INGLESE&&_wcsicmp(clock.ciFaces[2].c_str(),L"la Compagnie des Ombres"))return 195;
+            if(lang==testi::VIETNAMITA&&(!clock.ciFallbacks||clock.ciPixels.empty()))return 195;
             for(int n:desktopclock::fontRegistrations)if(n<=0)return 195;
             const auto tag=std::wstring(lang==testi::INGLESE?L"en-":L"vi-")+std::to_wstring(scale);
             const auto reference=clockreference::render(scale/100.f,clock.frozen,lang==testi::VIETNAMITA);
             clockreference::save(reference,evidence/(L"clock-v102-reference-"+tag+L".bmp"));
             clockreference::save({clock.ciSize,clock.ciPixels},evidence/(L"clock-candidate-"+tag+L".bmp"));
             if(lang==testi::INGLESE&&(reference.size.cx!=clock.ciSize.cx||reference.size.cy!=clock.ciSize.cy||reference.pixels!=clock.ciPixels))return 196;
-            report<<"CLOCK_ACTUAL_FACES=Steelfish Rg,la Compagnie des Ombres SCALE="<<scale<<" LANGUAGE="<<lang<<" GLYPH_LINKED_RUNS="<<clock.ciFallbacks<<"\n";
+            report<<"CLOCK_SHAPED_OUTPUT_CAPTURED SCALE="<<scale<<" LANGUAGE="<<lang<<" GLYPH_LINKED_RUNS="<<clock.ciFallbacks<<"\n";
         }
-        appearance.style=1;appearance.scale=100;testi::lingua()=testi::INGLESE;clock.configure(appearance,false,true);
+        appearance.language=1;appearance.scale=100;
+        for(SYSTEMTIME sample:{SYSTEMTIME{2026,11,0,29,12,34,0,0},SYSTEMTIME{2026,11,1,30,12,34,0,0},SYSTEMTIME{2026,12,6,5,12,34,0,0}}){
+            clock.frozen=sample;clock.configure(appearance,false,true);
+            clockreference::save({clock.ciSize,clock.ciPixels},evidence/(L"clock-vietnamese-"+std::to_wstring(sample.wMonth)+L"-"+std::to_wstring(sample.wDay)+L".bmp"));
+            if(clock.ciPixels.empty()||!clock.ciFallbacks)return 205;
+        }
+        appearance.style=1;appearance.scale=100;appearance.language=2;testi::lingua()=testi::INGLESE;clock.configure(appearance,false,true);
         if(clock.ciFaces.empty()||_wcsicmp(clock.ciFaces[0].c_str(),L"Gravity"))return 195;
         clockreference::save({clock.ciSize,clock.ciPixels},evidence/L"clock-compact-gravity-actual.bmp");
         report<<"CLOCK_ACTUAL_COMPACT_FAMILY=Gravity (Gravity-Light.ttf)\n";
@@ -223,6 +231,37 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         }
         if(wallpaper::SettingsPage::options("boxing-ring","autoSpar")[0]!=L"Đấu nhịp tự nhiên")return 185;
         report<<"BOXING_NAMED_LOCALIZED_OPTIONS_AND_NATIVE_SETTINGS_ROUTE=PASS\n";
+    }
+
+    {
+        stage::Manager fixture;
+        for(bool right:{false,true})for(SIZE source:{SIZE{256,128},SIZE{96,256},SIZE{512,96}}){
+            std::vector<UINT> pixels;SIZE size{};
+            if(!fixture.ciProjectionPixels(right,source.cx,source.cy,pixels,size))return 201;
+            if(size.cx!=360||size.cy!=220)return 201;
+            const RECT fit=stage::aspectFit(source.cx,source.cy,{24,24,336,196});
+            int checked=0;
+            // Independent inverse pinhole oracle: compare interior texels of a
+            // checkerboard rendered by the production homogeneous GPU draw.
+            for(int y=0;y<size.cy;++y)for(int x=0;x<size.cx;++x){
+                const UINT pixel=pixels[size_t(y)*size.cx+x];
+                if((x<18||x>342||y<18||y>202)&&pixel)return 202;
+                const double t=(x+.5-20)/320,across=right?1-t:t;
+                const double u=across/(1+stage::Projection::depth-stage::Projection::depth*across);
+                const double logicalX=20+320*(right?1-u:u);
+                const double logicalY=20+180*(.5+((y+.5-20)/180-.5)*(1+stage::Projection::depth*u));
+                const double sx=(logicalX-fit.left)*source.cx/(fit.right-fit.left);
+                const double sy=(logicalY-fit.top)*source.cy/(fit.bottom-fit.top);
+                if(sx<4||sy<4||sx>=source.cx-4||sy>=source.cy-4)continue;
+                if(fmod(sx,16)<4||fmod(sx,16)>12||fmod(sy,16)<4||fmod(sy,16)>12)continue;
+                const UINT expected=((int(sx)/16+int(sy)/16)&1)?0xffeeeeee:0xff2567d9;
+                for(int shift:{0,8,16,24})if(std::abs(int((pixel>>shift)&255)-int((expected>>shift)&255))>4)return 203;
+                ++checked;
+            }
+            if(checked<100)return 204;
+            clockreference::save({size,pixels},evidence/(L"stage-gpu-checkerboard-"+std::to_wstring(source.cx)+L"x"+std::to_wstring(source.cy)+(right?L"-right.bmp":L"-left.bmp")));
+        }
+        report<<"STAGE_GPU_PERSPECTIVE_INVERSE_CHECKERBOARD_LANDSCAPE_PORTRAIT_ULTRAWIDE=PASS\nSTAGE_EMPTY_COMPOSITION_RGBA_ZERO=PASS\n";
     }
     HWND source=CreateWindowW(L"STATIC",L"Stage actual source window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,280,160,640,420,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!source)return 65;ciPump(100);DWORD pid=0;DWORD tid=GetWindowThreadProcessId(source,&pid);

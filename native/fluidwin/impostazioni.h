@@ -111,6 +111,7 @@ inline desktopclock::Settings readClock(size_t index) {
     c.date=number(L"Date",1);
     c.seconds=number(L"Seconds",0);
     c.style=std::clamp(int(number(L"Style",0)),0,1);
+    c.language=std::clamp(int(number(L"Language",0)),0,2);
     c.scale=std::clamp(int(number(L"Scale",100)),50,200);
     c.opacity=std::clamp(int(number(L"Opacity",72)),5,100);
     c.color=number(L"Color",RGB(185,231,245))&0xffffff;
@@ -123,7 +124,7 @@ inline desktopclock::Settings readClock(size_t index) {
 inline void saveClock(size_t index,const desktopclock::Settings& c) {
     const auto number=[&](const wchar_t* key,DWORD value){scriviDword(clockKey(index,key).c_str(),value);};
     number(L"Enabled",c.enabled);number(L"Locked",c.locked);number(L"ClickThrough",c.clickThrough);
-    number(L"Date",c.date);number(L"Seconds",c.seconds);number(L"Style",c.style);
+    number(L"Date",c.date);number(L"Seconds",c.seconds);number(L"Style",c.style);number(L"Language",c.language);
     number(L"Scale",c.scale);number(L"Opacity",c.opacity);number(L"Color",c.color);
     number(L"X",DWORD(c.x));number(L"Y",DWORD(c.y));
     scriviTesto(clockKey(index,L"Font").c_str(),c.font);
@@ -515,7 +516,7 @@ public:
             case WM_SIZE:
                 if(aperta&&!morph&&w!=SIZE_MINIMIZED&&LOWORD(l)&&HIWORD(l)){
                     v.W=LOWORD(l);v.H=HIWORD(l);
-                    if(v.rt)v.rt->Resize(D2D1::SizeU(v.W,v.H));
+                    if(v.rt)v.resizeTarget(v.W,v.H);
                     InvalidateRect(hw,nullptr,FALSE);
                 }
                 return false;
@@ -1070,6 +1071,7 @@ private:
                     clock.color=dialog.rgbResult;
                     break;
                 }
+                case 14:clock.language=(clock.language+1)%3;break;
                 case 10:case 11:clock.scale=std::clamp(clock.scale+(action==10?-5:5),50,200);break;
                 case 12:case 13:clock.opacity=std::clamp(clock.opacity+(action==12?-5:5),5,100);break;
                 default:return;
@@ -1898,6 +1900,7 @@ private:
                 row(3,clockText(L"Hiện ngày",L"Show date"),L"",&clock.date);
                 row(4,clockText(L"Hiện giây",L"Show seconds"),L"",&clock.seconds);
                 row(5,clockText(L"Kiểu hiển thị",L"Style"),clock.style?clockText(L"Gọn",L"Compact"):clockText(L"Cổ điển",L"Classic"));
+                row(14,clockText(L"Ngôn ngữ đồng hồ",L"Clock language"),clock.language==1?L"Tiếng Việt":clock.language==2?L"English":clockText(L"Hệ thống",L"System"));
                 row(6,clockText(L"Màn hình",L"Display"),clock.display.empty()?clockText(L"Tự động",L"Automatic"):clock.display);
                 row(7,clockText(L"Đặt lại vị trí",L"Reset position"),L"");
                 row(8,clockText(L"Font chữ",L"Font family"),clock.font.empty()?clockText(L"Mặc định",L"Default"):clock.font);
