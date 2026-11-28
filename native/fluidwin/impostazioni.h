@@ -1447,6 +1447,12 @@ private:
             v.testo(testo, fSotto, {r.left + 16 * d, r.top + 28 * d, r.right - 16 * d - spazio, r.top + 48 * d}, tenueS);
             y += 60 * d;
         };
+        if(sezione==S_ANIMAZIONI){
+            BOOL motion=TRUE;
+            if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0)&&!motion)
+                riga(clockText(L"Windows đang tắt hiệu ứng chuyển động",L"Windows motion effects are disabled"),
+                     clockText(L"TLauncher giữ nguyên tùy chọn trợ năng của Windows.",L"TLauncher respects the Windows accessibility preference."));
+        }
         for (size_t i = 0; i < voci.size(); i++) {
             if (voci[i].sezione != sezione) continue;
             if(voci[i].campo==&Valori::dockAuto)continue;

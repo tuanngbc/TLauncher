@@ -4738,7 +4738,7 @@ private:
 #ifdef TLAUNCHER_NATIVE_CI
 inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function<bool(HWND,const std::wstring&)>& snapshot){
     DockPresentation view(this,display);
-    if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,&view,false,1,false,true,true))return false;
+    if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,&view,false,1,false,true,true)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=3\n");return false;}
     view.initialize();
     const int oldMode=visibilityMode,oldEdge=lato,oldRadius=dockRadius;
     const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;
@@ -4751,46 +4751,46 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     POINT away{mi.rcMonitor.left+40,mi.rcMonitor.top+40};SetCursorPos(away.x,away.y);
     auto pump=[&](int ms){const auto end=GetTickCount64()+ms;do{MSG message;
         while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
-        view.update(away,GetForegroundWindow(),GetTickCount64());Sleep(5);
+        POINT cursor{};GetCursorPos(&cursor);view.update(cursor,GetForegroundWindow(),GetTickCount64());Sleep(5);
     }while(GetTickCount64()<end);};
     pump(500);
     RECT rest{};
-    {ViewBinding binding(*this,&view);if(voci.empty())return false;const auto positions=posizioniRiposo();
+    {ViewBinding binding(*this,&view);if(voci.empty()){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=20\n");return false;}const auto positions=posizioniRiposo();
         rest=aSchermo({positions[0],yBaseRiposo()-S,positions[0]+S,yBaseRiposo()});}
     POINT point{(rest.left+rest.right)/2,(rest.top+rest.bottom)/2};SetCursorPos(point.x,point.y);
     POINT local=point;ScreenToClient(view.surface.fin,&local);
     SendMessageW(view.surface.fin,WM_MOUSEMOVE,0,MAKELPARAM(local.x,local.y));pump(650);
-    {ViewBinding binding(*this,&view);if(lente<.7||voci.front().rett.right-voci.front().rett.left<=S)return false;}
-    if(!snapshot(view.surface.fin,L"secondary-hover"))return false;
+    {ViewBinding binding(*this,&view);if(lente<.7||voci.front().rett.right-voci.front().rett.left<=S){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=25\n");return false;}}
+    if(!snapshot(view.surface.fin,L"secondary-hover")){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=26\n");return false;}
     SetCursorPos(away.x,away.y);SendMessageW(view.surface.fin,WM_MOUSELEAVE,0,0);pump(1000);
-    {ViewBinding binding(*this,&view);if(lente>.01)return false;}
+    {ViewBinding binding(*this,&view);if(lente>.01){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=28\n");return false;}}
     for(int corner:{0,8,24,64})for(bool dark:{false,true}){
         ciAppearance(corner,dark);
         {ViewBinding binding(*this,&view);dirty=true;}
         pump(90);DwmFlush();
-        if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light")))return false;
+        if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light"))){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=33\n");return false;}
         // Validate the actual premultiplied render target, including transparent
         // pixels outside the silhouette. A black rectangle has nonzero alpha.
         std::vector<UINT> pixels;SIZE size{};
         {ViewBinding binding(*this,&view);
-            render(adesso());if(!::vetro::readCompositionPixels(dc,pixels,size))return false;
+            render(adesso());if(!::vetro::readCompositionPixels(dc,pixels,size)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=38\n");return false;}
             const auto origin=origine();RECT shape=rettVetro;OffsetRect(&shape,-origin.x,-origin.y);
-            if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy)return false;
-            for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24)return false;
+            if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=40\n");return false;}
+            for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=41\n");return false;}
             size_t visible=0;for(UINT pixel:pixels){const auto alpha=pixel>>24;
-                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha)return false;
+                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=43\n");return false;}
                 if(alpha>240)++visible;
             }
-            if(visible<32)return false; // Icons must not inherit background opacity.
+            if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
         }
     }
     // Drive the same visibility transition from an actual maximized source.
-    HWND source=GetForegroundWindow();if(!source||!IsWindow(source))return false;
+    HWND source=GetForegroundWindow();if(!source||!IsWindow(source)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=50\n");return false;}
     visibilityMode=2;autoNascondi=true;ShowWindow(source,SW_MAXIMIZE);pump(1600);
-    {ViewBinding binding(*this,&view);if(ciCollapse()<.999)return false;}
-    if(!snapshot(view.surface.fin,L"secondary-collapsed"))return false;
+    {ViewBinding binding(*this,&view);if(ciCollapse()<.999){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=52\n");return false;}}
+    if(!snapshot(view.surface.fin,L"secondary-collapsed")){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=53\n");return false;}
     ShowWindow(source,SW_RESTORE);pump(1600);
-    {ViewBinding binding(*this,&view);if(ciCollapse()>.001||inMovimento)return false;}
+    {ViewBinding binding(*this,&view);if(ciCollapse()>.001||inMovimento){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=55\n");return false;}}
     return true;
 }
 #endif

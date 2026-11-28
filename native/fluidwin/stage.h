@@ -180,6 +180,7 @@ class Manager {
         }
         int hover = -1, page = 0, capacity = 1;
         bool hidden = false,blocked=false,suppressed=false;RECT available{};
+        std::vector<LONG> inputMask;bool inputMaskInstalled=false;
         ULONGLONG hoverAt = 0;
         explicit Rail(Manager* m): owner(m) {}
         ~Rail() { removeReservation(); if(appbar)DestroyWindow(appbar); clear(); if (text) text->Release(); glass.chiudi(); }
@@ -346,6 +347,14 @@ public:
     size_t windowCount() const {return windows.size();}
     size_t railCount() const {return rails.size();}
 #ifdef TLAUNCHER_NATIVE_CI
+    bool ciTransparentInputRegion()const{
+        if(rails.empty()||rails.front()->cards.empty())return false;
+        const auto& rail=*rails.front();HRGN region=CreateRectRgn(0,0,0,0);
+        const int type=GetWindowRgn(rail.glass.fin,region);const auto card=rail.cards.front().rect;
+        const bool valid=type!=ERROR&&rail.inputMaskInstalled&&
+            PtInRegion(region,(card.left+card.right)/2,(card.top+card.bottom)/2)&&!PtInRegion(region,1,1);
+        DeleteObject(region);return valid;
+    }
     bool ciProjectionPixels(bool right,int sw,int sh,std::vector<UINT>& pixels,SIZE& size){
         const auto saved=settings;
         struct Restore{Manager* manager;Settings settings;~Restore(){manager->settings=settings;}} restore{this,saved};
@@ -661,7 +670,41 @@ private:
         auto& v=rail.glass;if(!v.inizia(0))return;
         rail.renderFrames++;rail.foreground=GetAncestor(GetForegroundWindow(),GA_ROOT);rail.language=testi::attuale();
         testi::aggiornaFormato(v.fdw,rail.text);
-        if(rail.hidden){v.finisci();return;}
+        if(rail.hidden){
+            if(rail.inputMaskInstalled){rail.inputMask.clear();rail.inputMaskInstalled=false;SetWindowRgn(v.fin,nullptr,FALSE);}
+            v.finisci();return;
+        }
+        if(settings.background==0&&settings.railOpacity==0){
+            // HTTRANSPARENT alone only forwards within the same input thread.
+            // Exclude the gaps from the HWND itself so windows in other processes
+            // receive clicks too. Cache geometry to avoid synthetic mouse loops.
+            std::vector<LONG> mask;
+            auto append=[&](const Card& card){
+                if(card.opacity<=0)return;
+                const Projection projection{card.rect,bool(settings.right)};
+                for(auto uv:{D2D1::Point2F(0,0),D2D1::Point2F(1,0),D2D1::Point2F(1,1),D2D1::Point2F(0,1)}){
+                    const auto point=settings.perspective?projection.project(uv.x,uv.y):
+                        D2D1::Point2F(card.rect.left+uv.x*(card.rect.right-card.rect.left),card.rect.top+uv.y*(card.rect.bottom-card.rect.top));
+                    mask.push_back(LONG(std::lround(point.x)));mask.push_back(LONG(std::lround(point.y)));
+                }
+                const RECT icon=projectedIcon(card.rect,v.dpi);
+                mask.insert(mask.end(),{icon.left,icon.top,icon.right,icon.bottom});
+            };
+            for(const auto& card:rail.cards)append(card);
+            for(const auto& card:rail.departing)append(card);
+            if(mask!=rail.inputMask||!rail.inputMaskInstalled){
+                HRGN region=CreateRectRgn(0,0,0,0);
+                for(size_t i=0;i+11<mask.size();i+=12){
+                    POINT polygon[4];for(int j=0;j<4;++j)polygon[j]={mask[i+j*2],mask[i+j*2+1]};
+                    HRGN card=CreatePolygonRgn(polygon,4,WINDING);
+                    HRGN icon=CreateRectRgn(mask[i+8],mask[i+9],mask[i+10],mask[i+11]);
+                    CombineRgn(region,region,card,RGN_OR);CombineRgn(region,region,icon,RGN_OR);
+                    DeleteObject(card);DeleteObject(icon);
+                }
+                if(!SetWindowRgn(v.fin,region,FALSE))DeleteObject(region);
+                rail.inputMask=std::move(mask);rail.inputMaskInstalled=true;
+            }
+        }
         if(settings.background!=0&&settings.railOpacity>0){
             v.pen->SetColor(stageFill(v,settings.railOpacity/100.f));
             v.rt->FillRectangle({0,0,float(v.W),float(v.H)},v.pen);

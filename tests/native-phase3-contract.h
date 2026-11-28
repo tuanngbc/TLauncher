@@ -292,7 +292,7 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
     for(bool perspective:{false,true}){
         auto transparent=st;transparent.background=0;transparent.railOpacity=0;transparent.cardOpacity=0;transparent.perspective=perspective;
         manager.configure(transparent);ciPump(120);manager.changed();rail=FindWindowW(L"TLauncher.Native.Stage",nullptr);
-        if(!rail||!phase3Snapshot(rail,evidence/(perspective?L"phase3-stage-transparent-perspective.bmp":L"phase3-stage-transparent-flat.bmp")))return 199;
+        if(!rail||!manager.ciTransparentInputRegion()||!phase3Snapshot(rail,evidence/(perspective?L"phase3-stage-transparent-perspective.bmp":L"phase3-stage-transparent-flat.bmp")))return 199;
     }
     manager.configure(st);ciPump(100);manager.changed();rail=FindWindowW(L"TLauncher.Native.Stage",nullptr);
     report<<"STAGE_ZERO_RAIL_AND_CARD_OPACITY_NO_OUTLINES=EXPORTED\n";

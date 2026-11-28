@@ -3146,7 +3146,7 @@ static void suCattura(HWND figlia) {
 // Riduzione chiesta dal dock (clic sull'icona dell'app gia' in primo piano): stessa copia del pulsante "_",
 // poi la riduzione la chiediamo noi. false = non possibile, il dock usa la riduzione normale.
 static bool riduciDalDock(HWND h) {
-    if (gPausa || !gMovimento || !impostazioni::valori().genio || !h || IsIconic(h)) { logf("dock: riduzione nativa %p (pausa o genio spento)", h); return false; }
+    if (gPausa || !gMovimento || !impostazioni::valori().genio || !h || IsIconic(h)) { logf("dock: riduzione nativa %p Windows-motion=%d paused=%d enabled=%d",h,int(gMovimento),int(gPausa),int(impostazioni::valori().genio)); return false; }
     if (animDi(h)) {
         if (!invertiRipristino(h)) { logf("dock: riduzione nativa %p (gia' in animazione)", h); return false; }
     } else {
@@ -3200,7 +3200,7 @@ static void suRiduci(HWND h) {
     if (!a || a->tipo == Tipo::Ripristina) {        // riduzione non anticipata: resta l'animazione nativa
         if (a) annullaAnimDi(h);
         if (!gPausa && finestraApp(h)) { gDaAdottare.insert(h); SetTimer(gMessaggi, 3, 450, nullptr); }
-        logf("riduzione nativa %p", h);
+        logf("riduzione nativa %p Windows-motion=%d paused=%d enabled=%d preparation=%d",h,int(gMovimento),int(gPausa),int(impostazioni::valori().genio),int(a!=nullptr));
         return;
     }
     if (a->tipo != Tipo::Pronta) return;
@@ -3368,7 +3368,7 @@ static void avviaZoom(HWND h, InfoFinestra& i) {
     // Non preparato (Win+frecce lasciati a Windows, l'app che si ingrandisce da sola, scorciatoie dell'app): l'evento
     // arriva dopo il WM_SIZE dell'app, quando la finestra si e' gia' vista alla misura nuova (misurato), e partire
     // dalla misura vecchia era lo sfarfallio. Si lascia com'e'
-    logf("ingrandimento senza animazione %p: non preparato, la misura nuova si e' gia' vista", h);
+    logf("ingrandimento senza animazione %p Windows-motion=%d paused=%d enabled=%d: non preparato, la misura nuova si e' gia' vista",h,int(gMovimento),int(gPausa),int(impostazioni::valori().genio));
 }
 
 static void gestisciEvento(DWORD ev, HWND h);
