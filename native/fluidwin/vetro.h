@@ -50,7 +50,7 @@ inline bool readCompositionPixels(ID2D1DeviceContext* context,std::vector<UINT>&
     if(SUCCEEDED(hr))hr=bitmap->GetSurface(&surface);
     if(bitmap)bitmap->Release();
     if(SUCCEEDED(hr))hr=surface->QueryInterface(IID_PPV_ARGS(&texture));if(surface)surface->Release();
-    if(FAILED(hr))return false;
+    if(FAILED(hr)){fprintf(stderr,"COMPOSITION_SURFACE_READ_HR=%08lx\n",hr);return false;}
     D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
     desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.MiscFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     auto& device=gpu::condivisa();hr=device.dev->CreateTexture2D(&desc,nullptr,&staging);
@@ -65,7 +65,7 @@ inline bool readCompositionPixels(ID2D1DeviceContext* context,std::vector<UINT>&
         }
         staging->Release();
     }
-    texture->Release();return SUCCEEDED(hr);
+    texture->Release();if(FAILED(hr))fprintf(stderr,"COMPOSITION_TEXTURE_MAP_HR=%08lx\n",hr);return SUCCEEDED(hr);
 }
 #endif
 

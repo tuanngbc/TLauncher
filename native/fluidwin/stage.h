@@ -352,12 +352,12 @@ public:
         settings.right=right;settings.background=0;settings.cardOpacity=0;
         vetro::Finestra glass;
         struct Close{vetro::Finestra& glass;~Close(){glass.chiudi();}} close{glass};
-        if(!glass.crea(L"TLauncher.Native.StageProjectionFixture",DefWindowProcW,nullptr,false,1,false,true,true))return false;
+        if(!glass.crea(L"TLauncher.Native.StageProjectionFixture",DefWindowProcW,nullptr,false,1,false,true,true)){fprintf(stderr,"STAGE_FIXTURE_CREATE_FAILED\n");return false;}
         glass.posiziona(0,0,360,220);
         if(!glass.inizia(0))return false;
         glass.rt->EndDraw();
         if(!vetro::readCompositionPixels(glass.compositionContext,pixels,size))return false;
-        for(UINT pixel:pixels)if(pixel)return false; // Empty rail has exact zero alpha.
+        for(UINT pixel:pixels)if(pixel){fprintf(stderr,"STAGE_EMPTY_PIXEL=%08x\n",pixel);return false;} // Empty rail has exact zero alpha.
         std::vector<UINT> source(size_t(sw)*sh);
         for(int y=0;y<sh;++y)for(int x=0;x<sw;++x)source[size_t(y)*sw+x]=((x/16+y/16)&1)?0xffeeeeee:0xff2567d9;
         Card card;card.rect={20,20,340,200};card.windows.push_back({});
@@ -365,7 +365,8 @@ public:
             D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED)),&card.bitmap)))return false;
         if(!glass.inizia(0))return false;
         drawProjection(glass,card,false,false,1);
-        if(FAILED(glass.rt->EndDraw()))return false;
+        const HRESULT draw=glass.rt->EndDraw();
+        if(FAILED(draw)){fprintf(stderr,"STAGE_PROJECTED_DRAW_HR=%08lx\n",draw);return false;}
         return vetro::readCompositionPixels(glass.compositionContext,pixels,size);
     }
     size_t ciThumbnailCount()const{size_t n=0;for(const auto&r:rails)for(const auto&c:r->cards)if(c.thumbnail)n++;return n;}

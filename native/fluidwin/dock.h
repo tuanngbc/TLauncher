@@ -478,7 +478,7 @@ public:
         // vetri: materiale acrilico di Windows 11 (sfocatura vera), sotto alle icone
         WNDCLASSW wv{}; wv.lpfnWndProc = procVetro; wv.hInstance = inst; wv.lpszClassName = L"TLauncher.Native.DockVetro";
         RegisterClassW(&wv);
-        vetro = creaVetro(inst);
+        vetro = creaVetro(inst,true);
         vetroStato = creaVetro(inst);
         vetroOra = creaVetro(inst);
 
@@ -1319,7 +1319,7 @@ private:
         return scuro;
     }
 
-    HWND creaVetro(HINSTANCE inst) {
+    HWND creaVetro(HINSTANCE inst,bool dockMaterial=false) {
         HWND v = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
                                  L"TLauncher.Native.DockVetro", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
         SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
@@ -1328,7 +1328,8 @@ private:
         MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
         int tipo = 3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
-        const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
+        if(dockMaterial){const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));}
+        else raggio::registra(v);
         BOOL niente = TRUE; DwmSetWindowAttribute(v, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         return v;
     }
@@ -4518,7 +4519,7 @@ private:
         }
         void initialize(){
             icone=surface.fin;dc=surface.compositionContext;pennello=surface.pen;
-            vetro=owner->creaVetro(GetModuleHandleW(nullptr));
+            vetro=owner->creaVetro(GetModuleHandleW(nullptr),true);
             vetroStato=owner->creaVetro(GetModuleHandleW(nullptr));
             vetroOra=owner->creaVetro(GetModuleHandleW(nullptr));
             drop.d=owner;drop.presentation=this;

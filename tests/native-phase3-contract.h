@@ -255,7 +255,9 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
                 if(sx<4||sy<4||sx>=source.cx-4||sy>=source.cy-4)continue;
                 if(fmod(sx,16)<4||fmod(sx,16)>12||fmod(sy,16)<4||fmod(sy,16)>12)continue;
                 const UINT expected=((int(sx)/16+int(sy)/16)&1)?0xffeeeeee:0xff2567d9;
-                for(int shift:{0,8,16,24})if(std::abs(int((pixel>>shift)&255)-int((expected>>shift)&255))>4)return 203;
+                for(int shift:{0,8,16,24})if(std::abs(int((pixel>>shift)&255)-int((expected>>shift)&255))>4){
+                    report<<"STAGE_GPU_SAMPLE_MISMATCH source="<<source.cx<<"x"<<source.cy<<" right="<<right<<" at="<<x<<","<<y<<" source-xy="<<sx<<","<<sy<<" actual="<<std::hex<<pixel<<" expected="<<expected<<std::dec<<"\n";return 203;
+                }
                 ++checked;
             }
             if(checked<100)return 204;
