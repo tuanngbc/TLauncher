@@ -4210,7 +4210,7 @@ static void applicaImpostazioni() {
         logf("angoli: %s", v.angoli == 0 ? "arrotondati" : v.angoli == 1 ? "poco arrotondati" : "squadrati");
     }
     if (gDockOk) { gDock.startArtwork(v.startMode,v.startScale,v.startIcon);gDock.impostaVisibility(v.dockVisibility,v.dockBarLength,v.dockBarThickness,v.dockBarOpacity,v.dockBarOpenDelay,v.dockBarCloseDelay,v.dockBarFullscreen,v.dockBarInset,v.dockBarAlignment,v.dockBarOffset,v.dockBarRadius,v.dockCornerRadius==49?v.dockCustomRadius:v.dockCornerRadius);gDock.impostaAutoNascondi(v.dockVisibility!=0); gDock.impostaOpacita(v.dockOpacita / 100.0f); gDock.impostaSpazio(v.dockSpazio); gDock.configureDisplay(v.dockDisplayMode,v.dockDisplayName); gDock.impostaAnteprime(v.dockAnteprime);
-                   gDock.impostaLatoIcone(v.dockIcone); gDock.impostaDistanzaIcone(v.dockDistanza); gDock.impostaColore(v.dockColore); }
+                   gDock.impostaLatoIcone(v.dockIcone); gDock.impostaDistanzaIcone(v.dockDistanza); gDock.impostaColore(v.dockColore); gDock.invalidatePresentations(); }
     // Arabo acceso o spento: i formati di testo prendono la direzione (da destra a sinistra) quando nascono, e molti
     // vivono quanto FluidWin. Riavviare e' il modo sicuro di rifarli tutti
 

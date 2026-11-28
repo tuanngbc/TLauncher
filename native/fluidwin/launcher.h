@@ -23,7 +23,7 @@ inline DWORD WINAPI Motore::threadIcone(LPVOID p) {
             IconaPronta ip; ip.percorso = r.first; ip.lato = r.second;
             ip.ok = appicons::load(r.first,r.second,ip.w,ip.h,ip.px,[](const std::wstring& path,int size,int& w,int& h,std::vector<UINT>& px){return pixelIcona(path,size,w,h,px);});
             EnterCriticalSection(&m->csIcone); m->iconePronte.push_back(std::move(ip)); LeaveCriticalSection(&m->csIcone);
-            PostMessageW(m->icone, WM_ICONA_PRONTA, 0, 0);
+            PostMessageW(m->backendHwnd, WM_ICONA_PRONTA, 0, 0);
         }
     }
     CoUninitialize();
@@ -50,7 +50,7 @@ inline DWORD WINAPI Motore::threadSottofondo(LPVOID p) {
 }
 
 inline auto Motore::inSottofondo(std::function<void()> fai, std::function<void()> applica) -> void {
-    Sottofondo* l = new Sottofondo{std::move(fai), std::move(applica), icone};
+    Sottofondo* l = new Sottofondo{std::move(fai), std::move(applica), backendHwnd};
     // nel pool di thread (vedi pool.h); se non parte, subito qui, come prima
     if (!pool::lancia(threadSottofondo, l, THREAD_PRIORITY_BELOW_NORMAL, true)) { l->fai(); l->applica(); delete l; }
 }
@@ -124,6 +124,7 @@ inline auto Motore::raccogliIcone() -> bool {
         }
         if (b && !presa) b->Release();
     }
+    if(!arrivate.empty())invalidatePresentations();
     return !arrivate.empty();
 }
 

@@ -979,7 +979,7 @@ inline DWORD WINAPI Motore::threadNotifiche(LPVOID p) {
             std::vector<notifiche::Notifica> lista;
             const bool ok = l.leggi(lista);
             EnterCriticalSection(&m->csN); m->lettaN = std::move(lista); m->permessoLetto = ok; m->genLetta = g; LeaveCriticalSection(&m->csN);
-            PostMessageW(m->icone, WM_NOTIFICHE_LETTE, 0, 0);
+            PostMessageW(m->backendHwnd, WM_NOTIFICHE_LETTE, 0, 0);
         }
         l.chiudi();   // prima di RoUninitialize (FW-AUDIT-011)
     }

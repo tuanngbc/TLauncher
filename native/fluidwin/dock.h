@@ -364,7 +364,11 @@ class Motore {
     struct ViewBinding;
 public:
     HWND icone = nullptr, vetro = nullptr, vetroStato = nullptr, vetroOra = nullptr;   // vetroOra: la capsula di data e ora
+    HWND backendHwnd=nullptr; // Immutable completion destination for shared workers.
     bool attivo = false;
+    void invalidatePresentations(){
+        dirty=true;for(auto& view:extraDocks){view->dirty=true;view->wake();}
+    }
     long diagMosse = 0, diagFotogrammi = 0;   // diagnostica: movimenti del mouse ricevuti, fotogrammi disegnati
     double diagLente() const { return lente; }
 #ifdef TLAUNCHER_NATIVE_CI
@@ -489,6 +493,7 @@ public:
         icone = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                                 wi.lpszClassName, L"Dock", WS_POPUP, origine().x, origine().y, finW(), finH(),
                                 nullptr, nullptr, inst, nullptr);
+        backendHwnd=icone;
         BOOL niente = TRUE; DwmSetWindowAttribute(icone, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         if (!grafica()) return false;
         if (!creaPannello(inst)) return false;   // scheda 0
@@ -531,7 +536,7 @@ public:
     }
 
     // anteprime delle finestre sulle icone (impostazione "Anteprime delle finestre"; spenta: chiude quelle aperte)
-    void impostaAnteprime(bool a) { anteprimeAccese = a; if (!a) currentPreview().chiudi(); }
+    void impostaAnteprime(bool a) { anteprimeAccese = a; if (!a){currentPreview().chiudi();for(auto& view:extraDocks)view->preview.chiudi();} }
 
     // all'uscita, dopo chiudi: aspetta i thread del widget (vedi widget::Dati::ferma) e quello delle jump list
     // (jumplist::Indice::ferma), ognuno al massimo ms. false: almeno uno non ha finito
@@ -1003,7 +1008,7 @@ public:
     // (il dock e' fatto alla scala dello schermo principale, su qualsiasi schermo stia)
     bool scalaCambiata() const { return attivo && std::fabs(::vetro::dpiMonitor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)) - dpi) > 0.01f; }
     // numeri delle notifiche per app (dal banner, ogni secondo e mezzo): si ridisegna solo se cambiano
-    void numeriNotificheNuovi(const std::unordered_map<std::wstring, int>& c) { if (c != numeriNotifiche) { numeriNotifiche = c; dirty = true; } }   // volume e notifiche li mostra il notch (fluidwin.cpp)
+    void numeriNotificheNuovi(const std::unordered_map<std::wstring, int>& c) { if (c != numeriNotifiche) { numeriNotifiche = c; invalidatePresentations(); } }   // volume e notifiche li mostra il notch (fluidwin.cpp)
 
     std::vector<std::pair<std::wstring, std::wstring>> elencoNascoste() const {
         std::vector<std::pair<std::wstring, std::wstring>> r;
@@ -1038,7 +1043,7 @@ private:
     // app lanciate dal dock e non ancora comparse (per il genio d'apertura)
     struct Lancio { std::wstring chiave, exe, aumid; double t; std::wstring sqPrima, sqDopo; };
     std::vector<Lancio> lanci;
-    void segnaLancio(const Voce& v) { lanci.push_back({chiave(v), v.exe, v.aumid, adesso(), v.sqPrima, v.sqDopo}); }
+    void segnaLancio(const Voce& v) { lanci.push_back({chiave(v), v.exe, v.aumid, adesso(), v.sqPrima, v.sqDopo}); invalidatePresentations(); }
 
     // icona i del dock a riposo (senza ingrandimento), in coordinate schermo: cosi' il bersaglio del genio non si
     // muove durante l'animazione. Dock nascosto: risale per qualche istante, il tempo che la finestra entri o esca
@@ -1779,7 +1784,7 @@ private:
             if (trascinata < 0) fineTrascina();
         }
         sopra = -1;   // si ricalcola al prossimo fotogramma
-        dirty = true;
+        invalidatePresentations();
     }
 
     // ---- riordino trascinando (#23) ----
@@ -1844,6 +1849,7 @@ private:
         }
         if (pos == ordineAperte.size()) r.insert(r.end(), g.begin(), g.end());
         ordineAperte = std::move(r);
+        invalidatePresentations();
     }
 
     // fine: l'icona si posa al suo posto scivolando da dove la si e' lasciata; l'ordine delle aggiunte si salva
@@ -2145,6 +2151,7 @@ private:
             const double o = v.uscente ? 0.0 : 1.0;
             if (v.scala != o) { v.scala = verso(v.scala, o, 0.07); movimento = true; }
         }
+        if(activePresentation)for(const auto& item:voci)if(item.scala!=(item.uscente?0.:1.))movimento=true;
         if(!activePresentation)for (size_t i = 0; i < voci.size();) {
             if (voci[i].uscente && voci[i].scala <= 0) {
                 if (voci[i].icona) voci[i].icona->Release();
@@ -4343,7 +4350,13 @@ private:
     }
 
     static LRESULT CALLBACK procVetro(HWND h, UINT m, WPARAM w, LPARAM l) {
-        if (m == WM_PAINT) { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+        if (m == WM_PAINT) {
+            // Black clears the extended DWM glass client to transparent. Omitting
+            // the clear exposes an uninitialized white redirected client behind
+            // the rounded composition surface. It is not the content surface.
+            PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
+            FillRect(dc,&ps.rcPaint,(HBRUSH)GetStockObject(BLACK_BRUSH));EndPaint(h,&ps);return 0;
+        }
         if (m == WM_NCCALCSIZE && w) return 0;
         if (m == WM_NCHITTEST) return HTTRANSPARENT;
         if (m == WM_CLOSE) return 0;   // (Alt+F4 o un programma che chiede di chiudere: le finestre del dock restano)
@@ -4522,6 +4535,7 @@ private:
             vetro=owner->creaVetro(GetModuleHandleW(nullptr),true);
             vetroStato=owner->creaVetro(GetModuleHandleW(nullptr));
             vetroOra=owner->creaVetro(GetModuleHandleW(nullptr));
+            for(HWND material:{vetro,vetroStato,vetroOra})SetPropW(material,VETRO_FUORI,(HANDLE)1);
             drop.d=owner;drop.presentation=this;
             RegisterDragDrop(surface.fin,&drop);initialized=true;
             POINT cursor{};GetCursorPos(&cursor);update(cursor,GetForegroundWindow(),GetTickCount64());
@@ -4585,7 +4599,7 @@ private:
             auto& d=*owner;d.dtFotogramma=std::clamp(time-d.ultimoT,1./240,1./30);d.ultimoT=time;
             if(!d.testo||!d.fmtOra||!d.fmtData||!d.fmtNome)return;
             d.dc->SetTarget(d.bersaglio);d.render(time);d.controllaGpu(surface.compositionSwap->Present(0,0));
-            d.dcomp->Commit();d.dirty=false;
+            d.dcomp->Commit();d.posizionaVetri();d.dirty=false;
         }
         void update(POINT cursor,HWND foreground,ULONGLONG){
             if(!initialized)return;
@@ -4764,7 +4778,17 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     if(!snapshot(view.surface.fin,L"secondary-hover")){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=26\n");return false;}
     SetCursorPos(away.x,away.y);SendMessageW(view.surface.fin,WM_MOUSELEAVE,0,0);pump(1000);
     {ViewBinding binding(*this,&view);if(lente>.01){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=28\n");return false;}}
+    HWND backdrop=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",WS_POPUP|SS_BLACKRECT,
+        mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,
+        nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!backdrop){fprintf(stderr,"DOCK_BACKDROP_CREATE_FAILED\n");return false;}
+    struct RemoveBackdrop{HWND h;~RemoveBackdrop(){DestroyWindow(h);}} removeBackdrop{backdrop};
+    bool outputValid=true;
     for(int corner:{0,8,24,64})for(bool dark:{false,true}){
+        const COLORREF background=dark?RGB(255,255,255):RGB(0,0,0);
+        SetWindowLongPtrW(backdrop,GWL_STYLE,WS_POPUP|(dark?SS_WHITERECT:SS_BLACKRECT));
+        SetWindowPos(backdrop,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        InvalidateRect(backdrop,nullptr,TRUE);UpdateWindow(backdrop);
         ciAppearance(corner,dark);
         {ViewBinding binding(*this,&view);dirty=true;}
         pump(90);DwmFlush();
@@ -4777,13 +4801,24 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
             const auto origin=origine();RECT shape=rettVetro;OffsetRect(&shape,-origin.x,-origin.y);
             if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=40\n");return false;}
             for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=41\n");return false;}
-            size_t visible=0;for(UINT pixel:pixels){const auto alpha=pixel>>24;
-                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=43\n");return false;}
+            size_t visible=0;bool premultiplied=true;
+            for(size_t index=0;index<pixels.size();++index){const UINT pixel=pixels[index];const auto alpha=pixel>>24;
+                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){
+                    if(premultiplied)fprintf(stderr,"DOCK_PREMULTIPLIED_PIXEL radius=%d dark=%d at=%zu,%zu RGBA=%08x\n",corner,int(dark),index%size.cx,index/size.cx,pixel);
+                    premultiplied=false;outputValid=false;
+                }
                 if(alpha>240)++visible;
             }
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
+            if(corner>0){
+                DwmFlush();HDC screen=GetDC(nullptr);
+                const COLORREF actual=GetPixel(screen,rettVetro.left+1,rettVetro.top+1);ReleaseDC(nullptr,screen);
+                if(actual!=background){fprintf(stderr,"DOCK_COMPOSITED_CORNER radius=%d dark=%d actual=%06lx expected=%06lx\n",corner,int(dark),actual,background);outputValid=false;}
+            }
         }
     }
+    ShowWindow(backdrop,SW_HIDE);
+    if(!outputValid)return false; // Collect all output failures, then fail the contract.
     // Drive the same visibility transition from an actual maximized source.
     HWND source=GetForegroundWindow();if(!source||!IsWindow(source)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=50\n");return false;}
     visibilityMode=2;autoNascondi=true;ShowWindow(source,SW_MAXIMIZE);pump(1600);
