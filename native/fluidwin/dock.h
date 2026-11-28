@@ -785,9 +785,11 @@ public:
 
     // La piu' bassa delle finestre del dock (uno dei due vetri): il genio va subito sotto, cosi' gli passa dietro
     HWND finestraPiuBassa(HWND source=nullptr) const {
-        if(source&&displayMode==4){
+        if(source&&displayMode==4&&!activePresentation){
             const auto m=MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST);
-            for(const auto& view:extraDocks)if(view->display==m&&IsWindowVisible(view->surface.fin))return view->surface.fin;
+            for(const auto& view:extraDocks)if(view->display==m&&IsWindowVisible(view->surface.fin)){
+                ViewBinding binding(*const_cast<Motore*>(this),view.get());return finestraPiuBassa(source);
+            }
         }
         HWND ultima = icone;
         int trovati = 0;
@@ -877,6 +879,9 @@ public:
     // non c'e' o resta giu'. E' quella a riposo (dock su, icone non ingrandite), non quella del momento: un menu aperto
     // mentre il dock risale finiva poi sotto di lui (R20261120-145131-S2)
     RECT fasciaSu(HMONITOR m) const {
+        if(displayMode==4&&!activePresentation)for(const auto& view:extraDocks)if(view->display==m){
+            ViewBinding binding(*const_cast<Motore*>(this),view.get());return fasciaSu(m);
+        }
         if (!attivo || nascostoSchermoIntero || MonitorFromRect(&schermo, MONITOR_DEFAULTTONEAREST) != m) return RECT{};
         const bool restaGiu = vuoleNascondersi && !rivelato && nessunaScheda() && !dockSu && !lAperto;
         if (restaGiu) return RECT{};
@@ -885,6 +890,12 @@ public:
     // lato del dock se r (schermo) e' una sua icona (il centro nella sua fascia a riposo), altrimenti 0: la curva del genio
     // e la caduta vanno verso quel lato (verso la barra di Windows, in basso, se il bersaglio e' lei)
     int latoPer(const RECT& r) const {
+        if(displayMode==4&&!activePresentation){
+            const auto display=MonitorFromRect(&r,MONITOR_DEFAULTTONULL);
+            for(const auto& view:extraDocks)if(view->display==display){
+                ViewBinding binding(*const_cast<Motore*>(this),view.get());return latoPer(r);
+            }
+        }
         if (!attivo || lato == 0) return 0;
         const RECT f = aSchermo({0, yBaseRiposo() - S - PAD - 2 * dpi, (float)W, (float)H});
         const POINT c = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
@@ -1374,6 +1385,7 @@ private:
         const HRESULT hbm = dc->CreateBitmapFromDxgiSurface(sup, &bp, &bersaglio); sup->Release();
         if (FAILED(hbm)) return false;
         dc->SetTarget(bersaglio);
+        dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if (FAILED(dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &pennello))) return false;
         if (FAILED(f2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
                                                                       D2D1_LINE_JOIN_ROUND), nullptr, 0, &tratto))) return false;
@@ -4778,7 +4790,16 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     if(!snapshot(view.surface.fin,L"secondary-hover")){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=26\n");return false;}
     SetCursorPos(away.x,away.y);SendMessageW(view.surface.fin,WM_MOUSELEAVE,0,0);pump(1000);
     {ViewBinding binding(*this,&view);if(lente>.01){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=28\n");return false;}}
-    HWND backdrop=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"",WS_POPUP|SS_BLACKRECT,
+    WNDCLASSW backdropClass{};backdropClass.hInstance=GetModuleHandleW(nullptr);backdropClass.lpszClassName=L"TLauncher.Native.CIPixelBackdrop";
+    backdropClass.lpfnWndProc=[](HWND h,UINT m,WPARAM w,LPARAM l)->LRESULT{
+        if(m==WM_PAINT){PAINTSTRUCT paint{};HDC dc=BeginPaint(h,&paint);
+            HBRUSH brush=CreateSolidBrush(COLORREF(GetWindowLongPtrW(h,GWLP_USERDATA)));
+            FillRect(dc,&paint.rcPaint,brush);DeleteObject(brush);EndPaint(h,&paint);return 0;
+        }
+        if(m==WM_ERASEBKGND)return 1;
+        return DefWindowProcW(h,m,w,l);
+    };RegisterClassW(&backdropClass);
+    HWND backdrop=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,backdropClass.lpszClassName,L"",WS_POPUP,
         mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right-mi.rcMonitor.left,mi.rcMonitor.bottom-mi.rcMonitor.top,
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!backdrop){fprintf(stderr,"DOCK_BACKDROP_CREATE_FAILED\n");return false;}
@@ -4786,7 +4807,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     bool outputValid=true;
     for(int corner:{0,8,24,64})for(bool dark:{false,true}){
         const COLORREF background=dark?RGB(255,255,255):RGB(0,0,0);
-        SetWindowLongPtrW(backdrop,GWL_STYLE,WS_POPUP|(dark?SS_WHITERECT:SS_BLACKRECT));
+        SetWindowLongPtrW(backdrop,GWLP_USERDATA,LONG_PTR(background));
         SetWindowPos(backdrop,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         InvalidateRect(backdrop,nullptr,TRUE);UpdateWindow(backdrop);
         ciAppearance(corner,dark);
@@ -4805,14 +4826,19 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
             for(size_t index=0;index<pixels.size();++index){const UINT pixel=pixels[index];const auto alpha=pixel>>24;
                 if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){
                     if(premultiplied)fprintf(stderr,"DOCK_PREMULTIPLIED_PIXEL radius=%d dark=%d at=%zu,%zu RGBA=%08x\n",corner,int(dark),index%size.cx,index/size.cx,pixel);
-                    premultiplied=false;outputValid=false;
+                    premultiplied=false;
+                    // R8G8B8A8 cubic filtering can differ by one storage quantum
+                    // (observed 9e9f9e9e). Larger excess is a real blending error.
+                    if((pixel&255)>alpha+1||((pixel>>8)&255)>alpha+1||((pixel>>16)&255)>alpha+1)outputValid=false;
                 }
                 if(alpha>240)++visible;
             }
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
             if(corner>0){
                 DwmFlush();HDC screen=GetDC(nullptr);
-                const COLORREF actual=GetPixel(screen,rettVetro.left+1,rettVetro.top+1);ReleaseDC(nullptr,screen);
+                const COLORREF actual=GetPixel(screen,rettVetro.left+1,rettVetro.top+1);
+                const COLORREF calibration=GetPixel(screen,mi.rcMonitor.left+20,mi.rcMonitor.top+20);ReleaseDC(nullptr,screen);
+                if(calibration!=background){fprintf(stderr,"DOCK_BACKDROP_CALIBRATION actual=%06lx expected=%06lx\n",calibration,background);outputValid=false;}
                 if(actual!=background){fprintf(stderr,"DOCK_COMPOSITED_CORNER radius=%d dark=%d actual=%06lx expected=%06lx\n",corner,int(dark),actual,background);outputValid=false;}
             }
         }
