@@ -3592,12 +3592,13 @@ private:
             const int w=nuovo.right-nuovo.left,ht=nuovo.bottom-nuovo.top;
             const int diameter=std::min(2*radius,std::min(w,ht));
             HRGN shape=diameter>0?CreateRoundRectRgn(0,0,w,ht,diameter,diameter):radius==0?CreateRectRgn(0,0,w,ht):nullptr;
-            if(!SetWindowRgn(h,shape,FALSE)&&shape)DeleteObject(shape);
+            if(!SetWindowRgn(h,shape,TRUE)&&shape)DeleteObject(shape);
         }
         if (moved || rimetti) {
             ultimo = nuovo;
             SetWindowPos(h, icone, nuovo.left, nuovo.top, nuovo.right - nuovo.left, nuovo.bottom - nuovo.top,
-                         SWP_NOACTIVATE | SWP_NOREDRAW | (rimetti ? SWP_SHOWWINDOW : 0));
+                         SWP_NOACTIVATE | (h==vetro?0:SWP_NOREDRAW) | (rimetti ? SWP_SHOWWINDOW : 0));
+            if(h==vetro)RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
             if (rimetti) RemovePropW(h, VETRO_FUORI);
             vetroDaRiposizionare = true;   // al prossimo timer si rimette in ordine anche la finestra delle icone
         }
@@ -4839,7 +4840,13 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                 const COLORREF actual=GetPixel(screen,rettVetro.left+1,rettVetro.top+1);
                 const COLORREF calibration=GetPixel(screen,mi.rcMonitor.left+20,mi.rcMonitor.top+20);ReleaseDC(nullptr,screen);
                 if(calibration!=background){fprintf(stderr,"DOCK_BACKDROP_CALIBRATION actual=%06lx expected=%06lx\n",calibration,background);outputValid=false;}
-                if(actual!=background){fprintf(stderr,"DOCK_COMPOSITED_CORNER radius=%d dark=%d actual=%06lx expected=%06lx\n",corner,int(dark),actual,background);outputValid=false;}
+                if(actual!=background){
+                    HRGN mask=CreateRectRgn(0,0,0,0);const int type=GetWindowRgn(vetro,mask);const bool masked=type!=ERROR&&!PtInRegion(mask,1,1);DeleteObject(mask);
+                    ShowWindow(vetro,SW_HIDE);DwmFlush();HDC probe=GetDC(nullptr);
+                    const COLORREF withoutGlass=GetPixel(probe,rettVetro.left+1,rettVetro.top+1);ReleaseDC(nullptr,probe);
+                    ShowWindow(vetro,SW_SHOWNOACTIVATE);
+                    fprintf(stderr,"DOCK_COMPOSITED_CORNER radius=%d dark=%d actual=%06lx expected=%06lx HWND-mask=%d without-glass=%06lx\n",corner,int(dark),actual,background,int(masked),withoutGlass);outputValid=false;
+                }
             }
         }
     }

@@ -265,7 +265,19 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         }
         report<<"STAGE_GPU_PERSPECTIVE_INVERSE_CHECKERBOARD_LANDSCAPE_PORTRAIT_ULTRAWIDE=PASS\nSTAGE_EMPTY_COMPOSITION_RGBA_ZERO=PASS\n";
     }
-    HWND source=CreateWindowW(L"STATIC",L"Stage actual source window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,280,160,640,420,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    WNDCLASSW captureClass{};captureClass.hInstance=GetModuleHandleW(nullptr);captureClass.lpszClassName=L"TLauncher.Native.CICaptureSource";
+    captureClass.lpfnWndProc=[](HWND h,UINT message,WPARAM w,LPARAM l)->LRESULT{
+        auto draw=[&](HDC dc){RECT area{};GetClientRect(h,&area);
+            HBRUSH colors[]{CreateSolidBrush(RGB(37,103,217)),CreateSolidBrush(RGB(238,238,238))};
+            for(int y=0;y<area.bottom;y+=32)for(int x=0;x<area.right;x+=32){RECT tile{x,y,std::min(x+32,int(area.right)),std::min(y+32,int(area.bottom))};FillRect(dc,&tile,colors[(x/32+y/32)&1]);}
+            for(auto brush:colors)DeleteObject(brush);
+        };
+        if(message==WM_PRINTCLIENT){draw((HDC)w);return 0;}
+        if(message==WM_PAINT){PAINTSTRUCT paint{};HDC dc=BeginPaint(h,&paint);draw(dc);EndPaint(h,&paint);return 0;}
+        if(message==WM_ERASEBKGND)return 1;
+        return DefWindowProcW(h,message,w,l);
+    };RegisterClassW(&captureClass);
+    HWND source=CreateWindowW(captureClass.lpszClassName,L"Stage actual source window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,280,160,640,420,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!source)return 65;ciPump(100);DWORD pid=0;DWORD tid=GetWindowThreadProcessId(source,&pid);
     stage::Manager manager;manager.inventory=[&]{return IsWindow(source)?std::vector<stage::Window>{{source,pid,tid,L"fixture",L"Cửa sổ thử nghiệm",L""}}:std::vector<stage::Window>{};};
     bool activated=false;manager.activation=[&](HWND h){activated=h==source;};stage::Settings st;st.enabled=true;st.peekDelay=100;manager.configure(st);ciPump(180);manager.changed();ciPump(60);
@@ -284,6 +296,11 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
     SendMessageW(rail,WM_LBUTTONUP,0,MAKELPARAM(45,45));if(!activated)return 87;
     ShowWindow(source,SW_MINIMIZE);ciPump(100);manager.changed();ciPump(80);
     if(!IsIconic(source)||!manager.snapshotBytes()||!manager.cachedPreviewCount())return 80;
+    if(auto captured=stampa::lastImage(source)){
+        size_t known=0;for(UINT pixel:captured->pixels)if(pixel==0xff2567d9||pixel==0xffeeeeee)++known;
+        if(known<captured->pixels.size()/2)return 206;
+        report<<"STAGE_ACTUAL_PRINTWINDOW_SOURCE_BGRA_STRIDE_AND_CONTENT=PASS\n";
+    }else return 206;
     if(!phase3Snapshot(rail,evidence/L"phase3-stage-minimized.bmp"))return 81;
     report<<"STAGE_MINIMIZED_SHARED_SNAPSHOT_NO_RESTORE=PASS\n";
     st.perspective=true;manager.configure(st);ciPump(100);manager.changed();rail=FindWindowW(L"TLauncher.Native.Stage",nullptr);
