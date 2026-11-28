@@ -1341,9 +1341,9 @@ private:
         SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
         const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(v,34,&noBorder,sizeof(noBorder));
         const int noNonClient=1;DwmSetWindowAttribute(v,DWMWA_NCRENDERING_POLICY,&noNonClient,sizeof(noNonClient));
-        MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(v, &mg);
+        // Dock glass is clipped by the explicit rounded HWND region; extending the DWM frame over the entire client creates a rectangular material outside that region.\n        MARGINS mg = dockMaterial ? MARGINS{0, 0, 0, 0} : MARGINS{-1, -1, -1, -1};\n        DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
-        int tipo = dockMaterial?1:3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
+        // System backdrop is rectangular even with SetWindowRgn; Dock uses region-aware blur below.\n        int tipo = dockMaterial?0:3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
         if(dockMaterial){
             // SystemBackdrop paints a full rectangular material even outside an
             // HWND region (verified by composited pixels). The native accent blur
@@ -4785,11 +4785,11 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,&view,false,1,false,true,true)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=3\n");return false;}
     view.initialize();
     const int oldMode=visibilityMode,oldEdge=lato,oldRadius=dockRadius;
-    const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;
-    struct Restore {Motore* d;int mode,edge,radius;bool autohide,color,dark;D2D1_COLOR_F tint;
-        ~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;d->autoNascondi=autohide;d->coloreAuto=color;d->fondoScuro=dark;d->coloreFondo=tint;}
-    }restore{this,oldMode,oldEdge,oldRadius,oldAuto,oldColor,oldDark,oldTint};
-    visibilityMode=0;lato=0;autoNascondi=false;
+    const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;const float oldOpacity=opacita;
+    struct Restore {Motore* d;int mode,edge,radius;bool autohide,color,dark;D2D1_COLOR_F tint;float opacity;
+        ~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;d->autoNascondi=autohide;d->coloreAuto=color;d->fondoScuro=dark;d->coloreFondo=tint;d->impostaOpacita(opacity);}
+    }restore{this,oldMode,oldEdge,oldRadius,oldAuto,oldColor,oldDark,oldTint,oldOpacity};
+    visibilityMode=0;lato=0;autoNascondi=false;impostaOpacita(.35f);
     {ViewBinding binding(*this,&view);nascostoSchermoIntero=false;dirty=true;}
     MONITORINFO mi{sizeof(mi)};GetMonitorInfoW(display,&mi);
     POINT away{mi.rcMonitor.left+40,mi.rcMonitor.top+40};SetCursorPos(away.x,away.y);
@@ -4822,7 +4822,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!backdrop){fprintf(stderr,"DOCK_BACKDROP_CREATE_FAILED\n");return false;}
     struct RemoveBackdrop{HWND h;~RemoveBackdrop(){DestroyWindow(h);}} removeBackdrop{backdrop};
-    bool outputValid=true;
+    bool outputValid=true;std::unordered_map<int,int> backgroundOnBlack;
     for(int corner:{0,8,24,64})for(bool dark:{false,true}){
         const COLORREF background=dark?RGB(255,255,255):RGB(0,0,0);
         SetWindowLongPtrW(backdrop,GWLP_USERDATA,LONG_PTR(background));
@@ -4840,7 +4840,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
             const auto origin=origine();RECT shape=rettVetro;OffsetRect(&shape,-origin.x,-origin.y);
             if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=40\n");return false;}
             for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=41\n");return false;}
-            size_t visible=0;bool premultiplied=true;
+            size_t visible=0,opaquePixel=SIZE_MAX;bool premultiplied=true;
             for(size_t index=0;index<pixels.size();++index){const UINT pixel=pixels[index];const auto alpha=pixel>>24;
                 if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){
                     if(premultiplied)fprintf(stderr,"DOCK_PREMULTIPLIED_PIXEL radius=%d dark=%d at=%zu,%zu RGBA=%08x\n",corner,int(dark),index%size.cx,index/size.cx,pixel);
@@ -4850,8 +4850,28 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                     if((pixel&255)>alpha+1||((pixel>>8)&255)>alpha+1||((pixel>>16)&255)>alpha+1)outputValid=false;
                 }
                 if(alpha>240)++visible;
+                if(alpha==255&&opaquePixel==SIZE_MAX)opaquePixel=index;
             }
+            if(opaquePixel!=SIZE_MAX){
+                DwmFlush();HDC screen=GetDC(nullptr);
+                const COLORREF actual=GetPixel(screen,origin.x+LONG(opaquePixel%size.cx),origin.y+LONG(opaquePixel/size.cx));ReleaseDC(nullptr,screen);
+                const UINT expected=pixels[opaquePixel];
+                if(std::abs(int(GetRValue(actual))-int((expected>>16)&255))>2||
+                   std::abs(int(GetGValue(actual))-int((expected>>8)&255))>2||
+                   std::abs(int(GetBValue(actual))-int(expected&255))>2){
+                    fprintf(stderr,"DOCK_COMPOSITED_CONTENT_OPACITY actual=%06lx expected=%08x background-opacity=0.35\n",actual,expected);outputValid=false;
+                }
+            }else outputValid=false;
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
+            if(voci.size()>=2){
+                const auto point=fis((voci[0].rett.right+voci[1].rett.left)*.5f,yBaseIcone()+PAD*.2f);
+                DwmFlush();HDC screen=GetDC(nullptr);const COLORREF sample=GetPixel(screen,origin.x+LONG(point.x),origin.y+LONG(point.y));ReleaseDC(nullptr,screen);
+                const int light=GetRValue(sample)+GetGValue(sample)+GetBValue(sample);
+                if(!dark)backgroundOnBlack[corner]=light;
+                else if(light<=backgroundOnBlack[corner]){
+                    fprintf(stderr,"DOCK_BACKGROUND_NOT_TRANSMITTING radius=%d black-sum=%d white-sum=%d\n",corner,backgroundOnBlack[corner],light);outputValid=false;
+                }
+            }
             if(!vetro||!GetPropW(vetro,L"TLauncher.Native.DockRegionBlur")){fprintf(stderr,"DOCK_NATIVE_REGION_BLUR_UNAVAILABLE\n");return false;}
             if(corner>0){
                 DwmFlush();HDC screen=GetDC(nullptr);
