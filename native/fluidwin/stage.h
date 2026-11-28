@@ -639,7 +639,9 @@ private:
                     nearEdge*(b-1-k),center*(b-1),0,b};
                 if(glass.compositionContext)glass.compositionContext->DrawBitmap(card.bitmap,
                     D2D1::RectF(float(fit.left),float(fit.top),float(fit.right),float(fit.bottom)),
-                    alpha,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,nullptr,&perspective);
+                    alpha,D2D1_INTERPOLATION_MODE_LINEAR,nullptr,&perspective);
+                // HQ_CUBIC pre-downscale rejects this non-affine draw (E_INVALIDARG).
+                // Linear samples the homogeneous quad continuously, without strips.
             }
         }
         glass.pen->SetColor(active?D2D1::ColorF(.31f,.66f,1,alpha):D2D1::ColorF(.72f,.77f,.85f,(hovered?.55f:.24f)*alpha));

@@ -238,8 +238,13 @@ private:
                 SelectObject(dc,previous);DeleteObject(font);
                 const bool handwritten=wcscmp(face,script)==0&&wcscmp(script,straight)!=0;
                 const wchar_t* fallback=handwritten?L"Segoe Print":L"Bahnschrift SemiCondensed";
-                font=CreateFontW(classic?px:-px,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+                // Preserve Classic's three-layer ink proportions. Segoe Print's
+                // ascenders/marks occupy much more of the em than the bundled script.
+                const int fallbackPx=handwritten?std::max(1,int(px*.78f)):px;
+                const int averageWidth=handwritten?0:std::max(1,int(px*.34f));
+                font=CreateFontW(classic?fallbackPx:-fallbackPx,averageWidth,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,fallback);
+                if(!font)return;
                 SelectObject(dc,font);
             }
             wchar_t selected[LF_FACESIZE]{};GetTextFaceW(dc,LF_FACESIZE,selected);
