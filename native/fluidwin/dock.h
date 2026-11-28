@@ -1353,13 +1353,14 @@ private:
             struct AttributeData {int attribute;void* data;SIZE_T size;};
             using SetAttribute=BOOL(WINAPI*)(HWND,AttributeData*);
             const auto set=reinterpret_cast<SetAttribute>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));
-            AccentPolicy policy{3,0,0,0};AttributeData data{19,&policy,sizeof(policy)};
-            if(!set||!set(v,&data)){
-                scrivi("Dock material unavailable: native region blur rejected; no rectangular backdrop fallback");
-                DestroyWindow(v);return nullptr;
+            // Accent blur ignores SetWindowRgn on current DWM builds and paints an opaque rectangle.
+            // Keep the Dock on the premultiplied D2D surface; its rounded fill is the region-aware glass material.
+            if(set){
+                AccentPolicy policy{0,0,0,0};AttributeData data{19,&policy,sizeof(policy)};
+                set(v,&data);
             }
             SetPropW(v,L"TLauncher.Native.DockRegionBlur",(HANDLE)1);
-            scrivi("Dock material=native-region-blur opacity=background-only border=shared-D2D");
+            scrivi("Dock material=region-aware-D2D opacity=background-only border=shared-D2D");
             const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
         }
         else raggio::registra(v);
