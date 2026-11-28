@@ -1043,7 +1043,14 @@ private:
     // icona i del dock a riposo (senza ingrandimento), in coordinate schermo: cosi' il bersaglio del genio non si
     // muove durante l'animazione. Dock nascosto: risale per qualche istante, il tempo che la finestra entri o esca
     bool rettIcona(size_t i, RECT& out,HWND source=nullptr) {
-        if(source&&displayMode==4&&extraAnchor(MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST),i,out))return true;
+        if(source&&displayMode==4){
+            const auto destination=MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST);
+            if(extraAnchor(destination,i,out)){
+                if(registro){char message[192];snprintf(message,sizeof(message),"animation-target source=%p monitor=%p view=secondary bounds=%ld,%ld,%ld,%ld",(void*)source,(void*)destination,out.left,out.top,out.right,out.bottom);scrivi(message);}
+                return true;
+            }
+            if(destination!=monitor&&registro)scrivi("animation-target fallback=primary reason=no-secondary-presentation");
+        }
         if (vuoleNascondersi) { rivelaFino = adesso() + 1.4; dirty = true; posizionaVetri(); }
         const auto pos = posizioniRiposo();
         if (i >= pos.size()) return false;
@@ -4455,6 +4462,11 @@ private:
     X(statoSopra) \
     X(statoPremuto) \
     X(dc) \
+    X(bersaglio) \
+    X(testo) \
+    X(fmtOra) \
+    X(fmtData) \
+    X(fmtNome) \
     X(pennello) \
     X(dropSopra) \
     X(antTimer) \
@@ -4479,7 +4491,7 @@ private:
         TLAUNCHER_DOCK_VIEW_FIELDS(DECLARE_VIEW_FIELD)
 #undef DECLARE_VIEW_FIELD
         ItemGeometryMap geometry;
-        bool initialized=false;
+        bool initialized=false;float fontDpi=0;
         static constexpr UINT pulse=71;
         template<class T>static void copyField(T& out,const T& in){out=in;}
         template<class T,size_t N>static void copyField(T (&out)[N],const T (&in)[N]){std::copy(std::begin(in),std::end(in),std::begin(out));}
@@ -4488,7 +4500,8 @@ private:
             TLAUNCHER_DOCK_VIEW_FIELDS(COPY_VIEW_FIELD)
 #undef COPY_VIEW_FIELD
             // Handles and presentation-owned resources must never alias primary.
-            icone=vetro=vetroStato=vetroOra=nullptr;dc=nullptr;pennello=nullptr;bTesta=nullptr;
+            icone=vetro=vetroStato=vetroOra=nullptr;dc=nullptr;bersaglio=nullptr;pennello=nullptr;bTesta=nullptr;
+            testo=fmtOra=fmtData=fmtNome=nullptr;
             mouseDentro=mouseSulDock=false;premuta=sopra=trascinata=-1;trascinando=false;
             lente=lenteVel=0;tiroX=tiroY=velTiroX=velTiroY=0;
             yNascosto=yNascostoI=velNascosto=velNascostoI=0;
@@ -4510,6 +4523,7 @@ private:
             vetro::fermaBattito(surface.fin,pulse);KillTimer(surface.fin,pulse);
             if(initialized)RevokeDragDrop(surface.fin);
             preview.chiudi();if(bTesta)bTesta->Release();
+            for(auto* format:{testo,fmtOra,fmtData,fmtNome})if(format)format->Release();
             for(HWND h:{vetro,vetroStato,vetroOra})if(h)DestroyWindow(h);
             surface.chiudi();
         }
@@ -4539,10 +4553,24 @@ private:
             d.altezzaDock=d.S+2*d.PAD;d.W=d.lunghezzaBordo();
             d.H=int(std::ceil(d.altezzaDock+d.MARGINE+d.M-d.S+64*d.dpi));
             auto origin=d.origine();surface.posiziona(origin.x,origin.y,d.finW(),d.finH());
+            d.bersaglio=surface.compositionBitmap;
+            if(fontDpi!=d.dpi){
+                auto format=[&](IDWriteTextFormat*& output,const wchar_t* family,float size,DWRITE_FONT_WEIGHT weight){
+                    if(output)output->Release();output=nullptr;
+                    d.fdw->CreateTextFormat(family,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size*d.dpi,testi::locale(),&output);
+                    if(output){testi::allinea(output,DWRITE_TEXT_ALIGNMENT_CENTER);output->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);output->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);}
+                };
+                format(d.testo,d.fontTesto,13,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                format(d.fmtOra,d.fontTitoli,15,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                format(d.fmtData,d.fontTesto,11.5f,DWRITE_FONT_WEIGHT_NORMAL);
+                format(d.fmtNome,d.fontTesto,11,DWRITE_FONT_WEIGHT_NORMAL);
+                fontDpi=d.dpi;
+            }
         }
         void paint(double time){
             auto& d=*owner;d.dtFotogramma=std::clamp(time-d.ultimoT,1./240,1./30);d.ultimoT=time;
-            d.render(time);d.controllaGpu(surface.compositionSwap->Present(0,0));
+            if(!d.testo||!d.fmtOra||!d.fmtData||!d.fmtNome)return;
+            d.dc->SetTarget(d.bersaglio);d.render(time);d.controllaGpu(surface.compositionSwap->Present(0,0));
             d.dcomp->Commit();d.dirty=false;
         }
         void update(POINT cursor,HWND foreground,ULONGLONG){

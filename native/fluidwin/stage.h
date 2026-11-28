@@ -629,13 +629,13 @@ private:
                 const float k=Projection::depth;
                 const float a=(settings.right?-k:k)/width;
                 const float b=settings.right?1+k*card.rect.right/width:1-k*card.rect.left/width;
-                const float near=float(settings.right?card.rect.right:card.rect.left);
+                const float nearEdge=float(settings.right?card.rect.right:card.rect.left);
                 const float center=(card.rect.top+card.rect.bottom)*.5f;
                 const D2D1_MATRIX_4X4_F perspective{
-                    near*a+1+k,center*a,0,a,
+                    nearEdge*a+1+k,center*a,0,a,
                     0,1,0,0,
                     0,0,1,0,
-                    near*(b-1-k),center*(b-1),0,b};
+                    nearEdge*(b-1-k),center*(b-1),0,b};
                 if(glass.compositionContext)glass.compositionContext->DrawBitmap(card.bitmap,
                     D2D1::RectF(float(fit.left),float(fit.top),float(fit.right),float(fit.bottom)),
                     alpha,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,nullptr,&perspective);
