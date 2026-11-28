@@ -1343,8 +1343,25 @@ private:
         const int noNonClient=1;DwmSetWindowAttribute(v,DWMWA_NCRENDERING_POLICY,&noNonClient,sizeof(noNonClient));
         MARGINS mg{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
-        int tipo = 3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
-        if(dockMaterial){const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));}
+        int tipo = dockMaterial?1:3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
+        if(dockMaterial){
+            // SystemBackdrop paints a full rectangular material even outside an
+            // HWND region (verified by composited pixels). The native accent blur
+            // participates in the window region; tint/border remain on the shared
+            // D2D surface, so the material adds neither a matte nor another rim.
+            struct AccentPolicy {int state,flags;DWORD color;int animation;};
+            struct AttributeData {int attribute;void* data;SIZE_T size;};
+            using SetAttribute=BOOL(WINAPI*)(HWND,AttributeData*);
+            const auto set=reinterpret_cast<SetAttribute>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetWindowCompositionAttribute"));
+            AccentPolicy policy{3,0,0,0};AttributeData data{19,&policy,sizeof(policy)};
+            if(!set||!set(v,&data)){
+                scrivi("Dock material unavailable: native region blur rejected; no rectangular backdrop fallback");
+                DestroyWindow(v);return nullptr;
+            }
+            SetPropW(v,L"TLauncher.Native.DockRegionBlur",(HANDLE)1);
+            scrivi("Dock material=native-region-blur opacity=background-only border=shared-D2D");
+            const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
+        }
         else raggio::registra(v);
         BOOL niente = TRUE; DwmSetWindowAttribute(v, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         return v;
@@ -4835,6 +4852,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                 if(alpha>240)++visible;
             }
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
+            if(!vetro||!GetPropW(vetro,L"TLauncher.Native.DockRegionBlur")){fprintf(stderr,"DOCK_NATIVE_REGION_BLUR_UNAVAILABLE\n");return false;}
             if(corner>0){
                 DwmFlush();HDC screen=GetDC(nullptr);
                 const COLORREF actual=GetPixel(screen,rettVetro.left+1,rettVetro.top+1);
