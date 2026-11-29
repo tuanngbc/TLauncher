@@ -1,16 +1,84 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TDesk — Your Windows. Your Workspace.</title>
-<link rel="icon" href="../../assets/branding/tdesk-v1.0.3/favicon.ico">
+<link rel="icon" href="../../assets/branding/tdesk-v1.0.3/logo-light.png">
 <style>
-:root{color-scheme:dark;background:#101d30;color:#f3faff;font:16px system-ui,sans-serif}body{max-width:68rem;margin:auto;padding:clamp(1rem,5vw,4rem)}header img{width:min(16rem,100%)}h1{font-size:clamp(2rem,6vw,4rem);line-height:1.1}p{color:#c5dbee;max-width:43rem}a{color:#96f3ec}figure{margin:2rem 0}figure img{width:100%;height:auto;border-radius:1rem}footer{border-top:1px solid #34536e;padding-top:1rem}
-@media(prefers-color-scheme:light){:root{color-scheme:light;background:#f4faff;color:#102138}p{color:#304760}a{color:#075aa0}}
+*{box-sizing:border-box}html{color-scheme:dark;--bg:#081222;--panel:#101f34;--ink:#eef7ff;--muted:#b7c9db;--line:#2e465e;--link:#7cddff;--shell:#08172aee}
+html[data-theme=light]{color-scheme:light;--bg:#eff6fc;--panel:#fff;--ink:#102339;--muted:#415a70;--line:#b8c9d8;--link:#005879;--shell:#f5fbffee}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}a{color:var(--link)}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #219df0;outline-offset:4px}header,main,footer{max-width:1180px;margin:auto;padding:0 clamp(16px,4vw,48px)}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:18px;border-bottom:1px solid var(--line)}nav,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}button,.button{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 14px;cursor:pointer}.primary{background:#075d94;color:white;text-decoration:none;border-color:#248ac4}.hero{padding-block:clamp(28px,6vw,72px)}h1{font-size:clamp(2.1rem,6vw,4.4rem);line-height:1.05;margin:10px 0 16px;max-width:15ch;letter-spacing:-.045em}h2{font-size:clamp(1.5rem,4vw,2.3rem);line-height:1.15;margin:0 0 12px}p{max-width:72ch;color:var(--muted)}.eyebrow{color:var(--link);font-weight:700}.hero p{font-size:1.12rem}.preview{padding:clamp(12px,2vw,22px);background:var(--panel);border:1px solid var(--line);border-radius:20px}.desktop{--scene:url('../images/showcase/wallpapers/meadow.webp');position:relative;isolation:isolate;min-height:330px;aspect-ratio:2.4;border-radius:14px;margin:18px 0 0;background:linear-gradient(#00132918,#00132963),var(--scene) center/cover;overflow:hidden}.window,.dock,.stage,.search{background:var(--shell);color:var(--ink);border:1px solid var(--line);border-radius:12px}.window{position:absolute;left:25%;right:10%;top:16%;padding:14px;min-height:95px;box-shadow:0 12px 25px #05152757;transform-origin:50% 110%}.window p{margin:4px 0}.window.play{animation:preview .65s ease both}@keyframes preview{50%{transform:translateY(22px) scale(.85);opacity:.6}}
+.stage{position:absolute;left:3%;top:16%;padding:8px;display:grid;gap:6px}.stage button{padding:3px 7px}.dock{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:8px}.dock button{background:#0b5681;color:#fff;min-width:37px;padding:4px;transition:transform .18s}.dock button:hover,.dock button:focus-visible{transform:translateY(-7px) scale(1.15)}.search{position:absolute;top:8%;width:min(80%,475px);left:50%;transform:translateX(-50%);padding:16px;box-shadow:0 16px 28px #0006}.search input{width:100%;padding:8px;font:inherit;border-radius:8px;border:1px solid var(--line)}.search button{margin-top:10px}
+section+section{margin-top:44px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}.grid article,.gallery button{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}.grid h3{margin:0}.grid p{margin:6px 0 0}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:10px}.gallery button{padding:6px;overflow:hidden}.gallery img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;margin-bottom:4px}.gallery [aria-pressed=true]{border:2px solid var(--link);padding:5px}figure{margin:24px 0 0}figure img{display:block;width:100%;height:auto;border-radius:12px}figcaption{color:var(--muted);font-size:.9rem;margin-top:8px}footer{margin-top:48px;padding-block:20px;border-top:1px solid var(--line)}[hidden]{display:none!important}
+@media(max-width:480px){.desktop{min-height:300px}.window{left:29%;right:5%}.stage{left:2%}.dock{gap:4px}.dock button{min-width:31px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-<header><picture><source media="(prefers-color-scheme: light)" srcset="../../assets/branding/tdesk-v1.0.3/logo-wordmark-light.svg"><img src="../../assets/branding/tdesk-v1.0.3/logo-wordmark-dark.svg" alt="TDesk"></picture></header>
-<main><h1>Your Windows. Your Workspace.</h1>
-<p>TDesk is the new name for TLauncher starting with version 1.0.3. Explore the native workspace and the approved TDesk visual identity. This is a visual demo, not the native application.</p>
-<figure><img src="../../assets/branding/tdesk-v1.0.3/release-banner.png" width="1280" height="640" alt="TDesk 1.0.3 release artwork"></figure><section><h2>Native workspace</h2><ul><li>Dock: per-display placement, retained previews and customizable corners.</li><li>Stage: grouped windows, quick switching and reserved workspace.</li><li>Spotlight: compact and fullscreen search, application catalog and settings.</li><li>Personalize the workspace with native motion, clocks and live wallpapers.</li><li>Capture screenshots and record the screen from configurable shortcuts.</li></ul><p><a href="../releases/v1.0.3.vi.md">Tiếng Việt</a> · <a href="../releases/v1.0.3.en.md">English</a> · <a href="../releases/v1.0.3.zh-CN.md">简体中文</a></p><p>Transparent Dock tint is available; native background blur is deferred.</p></section><section><h2>Native screenshots from GitHub Actions</h2><figure><img loading="lazy" src="../native-screenshots/native-startup.png" alt="TDesk desktop and Dock"></figure><figure><img loading="lazy" src="../native-screenshots/migrated-product-spotlight.png" alt="TDesk Fullscreen Spotlight"></figure><figure><img loading="lazy" src="../native-screenshots/native-settings.png" alt="TDesk native Settings"></figure></section></main>
-<footer><a href="https://github.com/tuanngbc/TLauncher/releases">Official releases</a> · <a href="https://github.com/tuanngbc/TLauncher">Source repository</a></footer>
+<header>
+<img id="brand" src="../../assets/branding/tdesk-v1.0.3/logo-wordmark-dark.svg" alt="TDesk" width="140" height="44">
+<nav aria-label="Main"><a href="#desktop-preview">Preview</a><a href="#features">Features</a><a href="#wallpapers">Wallpapers</a><button type="button" id="theme" aria-pressed="false">Light mode</button></nav>
+</header>
+<main>
+<section class="hero"><span class="eyebrow">Your Windows. Your Workspace.</span><h1>Make Windows your workspace.</h1><p>Organize apps and windows with a macOS-inspired Dock, Stage Manager, Spotlight, and interactive wallpaper. A free, native desktop workspace for Windows 11 x64.</p><div class="actions"><a class="button primary" href="https://github.com/tuanngbc/TLauncher/releases/download/v1.0.3/TDesk-1.0.3-win-x64.zip">Download TDesk 1.0.3</a><a href="https://github.com/tuanngbc/TLauncher/releases/tag/v1.0.3">Release notes</a><a href="../../README.md">Tiếng Việt</a><a href="../../README.en.md">English</a><a href="../../README.zh-CN.md">简体中文</a></div></section>
+<section class="preview" id="desktop-preview"><h2>Try the desktop layout</h2><p>Visual simulation only. The browser preview does not run TDesk, capture windows, or reproduce native blur or animation.</p><div class="actions"><button id="search-toggle" type="button" aria-controls="search" aria-expanded="false">Open Spotlight</button><button id="motion" type="button">Play motion preview</button></div><div class="desktop" id="desktop">
+<div class="stage" aria-label="Stage cards"><button id="prev" type="button" aria-label="Previous Stage card">‹</button><span id="count" aria-live="polite">1 / 3</span><button id="next" type="button" aria-label="Next Stage card">›</button></div>
+<div class="window" id="window" aria-live="polite"><strong id="title">Workspace</strong><p id="description">Switch cards with the Stage arrows.</p></div>
+<div class="dock" aria-label="Simulated Dock"><button type="button" data-card="0" aria-label="Workspace">▤</button><button type="button" data-card="1" aria-label="Gallery">▧</button><button type="button" data-card="2" aria-label="Settings">⚙</button></div>
+<div class="search" id="search" hidden><label for="query">Spotlight preview</label><input id="query" type="search" placeholder="Try Settings" autocomplete="off"><p id="result" aria-live="polite">Workspace · Gallery · Settings</p><button id="close" type="button">Close</button></div></div></section>
+<section id="features"><h2>Tools for the way you work</h2><div class="grid"><article><h3>Dock</h3><p>Pin favorites and preview running windows.</p></article><article><h3>Stage Manager</h3><p>Group windows and switch between stacked cards.</p></article><article><h3>Spotlight</h3><p>Find apps and settings in a compact or fullscreen view.</p></article><article><h3>Native Motion</h3><p>Tune window transitions and animation speed.</p></article><article><h3>Interactive Live Wallpapers</h3><p>Choose a scene and tune its motion and appearance.</p></article><article><h3>Multi-Monitor Workspace</h3><p>Place Dock and Stage where you need them.</p></article><article><h3>Desktop Utilities</h3><p>Use clocks, Dynamic Notch, capture, and window layouts.</p></article><article><h3>Personalization</h3><p>Adjust appearance, shortcuts, and individual features.</p></article></div><figure><img src="../images/showcase/dual-monitor-real.webp" alt="Landscape and portrait desktop layout" loading="lazy"><figcaption>Actual landscape and portrait layout captured in TLauncher 1.0.2.</figcaption></figure></section>
+<section id="wallpapers"><h2>Find your scene</h2><p>Choose a wallpaper to apply it to the simulated desktop above. These still previews come from the 1.0.3 wallpaper catalog.</p><div class="gallery"><button type="button" data-scene="meadow" aria-pressed="true"><img loading="lazy" src="../images/showcase/wallpapers/meadow.webp" alt="">Meadow</button><button type="button" data-scene="beach" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/beach.webp" alt="">Beach</button><button type="button" data-scene="beach-turquoise" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/beach-turquoise.webp" alt="">Maldives</button><button type="button" data-scene="lake" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/lake.webp" alt="">Lake</button><button type="button" data-scene="sky" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/sky.webp" alt="">Sky</button><button type="button" data-scene="ocean" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/ocean.webp" alt="">Ocean</button><button type="button" data-scene="rainforest" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/rainforest.webp" alt="">Rainforest</button><button type="button" data-scene="mocchau" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/mocchau.webp" alt="">Plum Blossom</button><button type="button" data-scene="tet-sakura" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/tet-sakura.webp" alt="">Spring Cherry Blossoms</button><button type="button" data-scene="cat-hill" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/cat-hill.webp" alt="">Sunny Cat Hill</button><button type="button" data-scene="stadium" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/stadium.webp" alt="">Football Stadium</button><button type="button" data-scene="aquarium" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/aquarium.webp" alt="">Goldfish Aquarium</button><button type="button" data-scene="commute" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/commute.webp" alt="">Afternoon Commute</button><button type="button" data-scene="summer-porch" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/summer-porch.webp" alt="">Summer Porch</button><button type="button" data-scene="cats" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/cats.webp" alt="">Kittens on the Hill</button><button type="button" data-scene="boxing-ring" aria-pressed="false"><img loading="lazy" src="../images/showcase/wallpapers/boxing-ring.webp" alt="">Boxing Ring</button></div><p id="current-scene" aria-live="polite">Preview background: Meadow</p><a href="#desktop-preview">Back to preview</a></section>
+</main>
+<footer><strong>Your Windows. Your Workspace.</strong><p>Maintained by Tuan and contributors. Based on Deskland, Deskland-VN, and FluidWin. <a href="../../LICENSE">GPL-3.0</a> · <a href="../../THIRD_PARTY_NOTICES.md">Third-party notices</a> · <a href="https://github.com/tuanngbc/TLauncher/issues">Feedback</a></p><p>To open this demo offline, download the <a href="https://github.com/tuanngbc/TLauncher/archive/refs/heads/main.zip">main source ZIP</a>, extract the whole folder, and open <code>docs/demo/index.html</code>.</p></footer>
+<script>
+const get = id => document.getElementById(id);
+const cards = [['Workspace','Switch cards with the Stage arrows.'],['Gallery','Pick another wallpaper in the gallery below.'],['Settings','Try the Light mode toggle in the navigation.']];
+let selected = 0;
+function show(i) {
+  selected = (i + cards.length) % cards.length;
+  get('title').textContent = cards[selected][0];
+  get('description').textContent = cards[selected][1];
+  get('count').textContent = (selected + 1) + ' / ' + cards.length;
+}
+get('prev').onclick = () => show(selected - 1);
+get('next').onclick = () => show(selected + 1);
+document.querySelectorAll('[data-card]').forEach(b => b.onclick = () => show(Number(b.dataset.card)));
+function setTheme(light) {
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  get('theme').textContent = light ? 'Dark mode' : 'Light mode';
+  get('theme').setAttribute('aria-pressed',light);
+  get('brand').src = '../../assets/branding/tdesk-v1.0.3/logo-wordmark-' + (light ? 'light' : 'dark') + '.svg';
+}
+setTheme(matchMedia('(prefers-color-scheme: light)').matches);
+get('theme').onclick = () => setTheme(document.documentElement.dataset.theme !== 'light');
+function search(open) {
+  get('search').hidden = !open;
+  get('search-toggle').textContent = open ? 'Close Spotlight' : 'Open Spotlight';
+  get('search-toggle').setAttribute('aria-expanded',open);
+  get(open ? 'query' : 'search-toggle').focus();
+}
+get('search-toggle').onclick = () => search(get('search').hidden);
+get('close').onclick = () => search(false);
+get('query').oninput = e => {
+  const q = e.target.value.trim().toLowerCase();
+  get('result').textContent = cards.map(c => c[0]).filter(x => x.toLowerCase().includes(q)).join(' · ') || 'No demo matches';
+};
+document.addEventListener('keydown',e => { if(e.key === 'Escape' && !get('search').hidden) search(false); });
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+function motionPreference() {
+  get('motion').disabled = reduced.matches;
+  get('motion').textContent = reduced.matches ? 'Motion preview off · reduced motion' : 'Play motion preview';
+}
+motionPreference();
+reduced.addEventListener('change',motionPreference);
+get('motion').onclick = () => {
+  const card = get('window');
+  card.classList.remove('play');
+  void card.offsetWidth;
+  card.classList.add('play');
+};
+document.querySelectorAll('[data-scene]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-scene]').forEach(other => other.setAttribute('aria-pressed',other === b));
+  get('desktop').style.setProperty('--scene',"url('../images/showcase/wallpapers/" + b.dataset.scene + ".webp')");
+  get('current-scene').textContent = 'Preview background: ' + b.textContent.trim();
+});
+</script>
 </html>
