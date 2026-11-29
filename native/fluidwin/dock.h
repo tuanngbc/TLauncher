@@ -2328,10 +2328,10 @@ private:
                 }
                 const float inset=dd*(1-startScale/100.f)*.5f;
                 const D2D1_RECT_F artwork{r.left+inset,r.top+inset,r.right-inset,r.bottom-inset};
-                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,ciLinearDiagnostic ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,D2D1_INTERPOLATION_MODE_LINEAR);
                 else disegnaIconaApp(artwork,alfa,scuro);
             }
-            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, ciLinearDiagnostic ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, D2D1_INTERPOLATION_MODE_LINEAR);
             else if (v.avvio == AVVIO_CONTROLLO) disegnaIconaControllo(r, alfa, scuro);
             else if (v.avvio == AVVIO_CESTINO) disegnaIconaCestino(r, alfa, scuro, dropSopra == (int)i);
             else {
