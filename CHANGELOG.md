@@ -1,13 +1,13 @@
 # Nhật ký thay đổi TLauncher
 
-## TDesk 1.0.3 — đang chuẩn bị nghiệm thu
+## TDesk 1.0.3 — Native Motion & Desktop Experience
 
 - **Nhận diện:** TLauncher đổi tên thành TDesk; giữ nguyên repository và các phiên bản cũ.
 - **Desktop:** Spotlight Compact/Fullscreen, Stage với thumbnail xếp lớp và Dock theo từng màn hình.
 - **Cải thiện:** Menu, Start và Settings chỉ giữ Dock mở trên màn hình liên quan. Settings có mục Giới thiệu tập trung.
 - **Khởi động:** Dời lượt render wallpaper đầu tiên ra sau cấu hình giao diện và thêm mốc đo startup. Chưa công bố số liệu trước/sau.
-- **Tương thích:** Giữ định danh nội bộ và profile TEST; bổ sung chế độ production dùng profile riêng, migration có rollback, và Task Scheduler của tài khoản hiện tại; chờ kết quả CI và nghiệm thu.
-- **Giới hạn:** Native Dock blur chưa được xác minh; bản này giữ lớp nền trong suốt.
+- **Tương thích:** Giữ định danh nội bộ và profile TEST; bổ sung chế độ production dùng profile riêng, migration có rollback, và Task Scheduler của tài khoản hiện tại.
+- **Giới hạn:** Native Dock blur được dời sang phiên bản sau; 1.0.3 giữ nền trong suốt đã được chấp nhận.
 
 ## 1.0.2 — Unified Spotlight & Premium Desktop Experience (2026-11-24)
 
