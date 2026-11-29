@@ -1136,8 +1136,8 @@ private:
             if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
             salva();if(cambiato)cambiato();disegna();return;
         }
-        if(id==6399){
-            auto& config=valori();config.motionPolicy=(config.motionPolicy+1)%3;
+        if(id>=6397&&id<=6399){
+            auto& config=valori();config.motionPolicy=id-6397;
             salva();if(cambiato)cambiato();disegna();return;
         }
         if(id>=6317&&id<=6320){
@@ -1602,12 +1602,20 @@ private:
             y += 60 * d;
         };
         if(sezione==S_ANIMAZIONI){
-            aggiungiZona({L,y,R,y+54*d},6399);
-            const auto policy=valori().motionPolicy;
             riga(clockText(L"Chính sách chuyển động",L"Motion policy"),
-                policy==1 ? clockText(L"Hiệu ứng riêng của TLauncher",L"TLauncher effects independently of Windows") :
-                policy==2 ? clockText(L"Tắt hiệu ứng TLauncher",L"TLauncher effects off") :
-                clockText(L"Theo cài đặt Windows",L"Follow Windows settings"));
+                motion::enabled()?clockText(L"Hiệu ứng đang bật",L"Motion enabled"):
+                    clockText(L"Hiệu ứng đang tắt",L"Motion disabled"));
+            const wchar_t* options[]={
+                clockText(L"Theo cài đặt Windows",L"Follow Windows settings"),
+                clockText(L"Hiệu ứng riêng của TLauncher",L"Use TLauncher effects"),
+                clockText(L"Tắt hiệu ứng TLauncher",L"Turn off TLauncher effects")};
+            for(int i=0;i<3;++i){
+                const D2D1_RECT_F r{L,y,R,y+44*d};
+                aggiungiZona(r,6397+i);riquadro(r,sopra==6397+i);
+                v.testo(options[i],fVoce,{L+16*d,y,R-74*d,y+44*d},inkS);
+                levetta(R-58*d,y+22*d,valori().motionPolicy==i?1.f:0.f,float(e));
+                y+=50*d;
+            }
         }
         for (size_t i = 0; i < voci.size(); i++) {
             if (voci[i].sezione != sezione) continue;

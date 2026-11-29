@@ -465,6 +465,16 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         const auto fast=presentedDuration(200),slow=presentedDuration(50);
         report<<"SPOTLIGHT_ANIMATION_FRAME_TIMING_2X_MS="<<fast<<" 0.5X_MS="<<slow<<"\n";report.flush();
         if(fast<90||fast>450||slow<450||slow>1350||slow<fast*2)return 208;
+        for(bool fullscreen:{false,true}){
+            gRicerca.fullscreen=fullscreen;
+            for(int speed:{25,70,100,200}){
+                const auto measured=presentedDuration(speed);
+                const double expected=(fullscreen?420.:350.)*100/speed;
+                report<<"SPOTLIGHT_RUNTIME fullscreen="<<fullscreen<<" speed="<<speed<<" elapsed_ms="<<measured<<"\n";
+                if(measured<expected*.8||measured>expected+250)return 213;
+            }
+        }
+        gRicerca.fullscreen=false;
         gRicerca.conOnda=[](bool fullscreen){return fullscreen;};
         gRicerca.apri();
         if(gRicerca.ciWaveActive())return 210;
@@ -483,6 +493,35 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         if(!gRicerca.ciWaveActive())return 211;
         SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
         if(gRicerca.ciWaveActive())return 211;
+        gRicerca.ferma();
+        gRicerca.fullscreen=true;gRicerca.animationEnabled=false;
+        const RECT monitor=vetro::areaPrincipale();
+        const LONG cx=(monitor.left+monitor.right)/2,cy=(monitor.top+monitor.bottom)/2;
+        const POINT edges[]={{cx,monitor.top+4},{cx,monitor.bottom-5},{monitor.left+4,cy},{monitor.right-5,cy}};
+        auto sample=[&]{
+            std::array<COLORREF,4> pixels{};
+            DwmFlush();HDC dc=GetDC(nullptr);
+            for(size_t i=0;i<pixels.size();++i)pixels[i]=GetPixel(dc,edges[i].x,edges[i].y);
+            ReleaseDC(nullptr,dc);return pixels;
+        };
+        gRicerca.conOnda=[](bool){return false;};
+        gRicerca.apri();ciPump(180);const auto baseline=sample();gRicerca.ferma();
+        gRicerca.conOnda=[](bool fullscreen){return fullscreen;};
+        gRicerca.apri();unsigned changed=0;
+        for(int frame=0;frame<32;++frame){
+            ciPump(65);const auto pixels=sample();
+            for(size_t edge=0;edge<pixels.size();++edge){
+                const auto a=pixels[edge],b=baseline[edge];
+                if(a==CLR_INVALID||b==CLR_INVALID)continue;
+                const int delta=std::abs(int(GetRValue(a))-int(GetRValue(b)))+
+                    std::abs(int(GetGValue(a))-int(GetGValue(b)))+std::abs(int(GetBValue(a))-int(GetBValue(b)));
+                if(delta>=36)changed|=1u<<edge;
+            }
+            if(changed==15)break;
+        }
+        report<<"SPOTLIGHT_FULLSCREEN_WAVE_COMPOSED_EDGE_MASK="<<changed<<"\n";report.flush();
+        if(changed!=15)return 212;
+        gRicerca.ferma();
         gRicerca.conOnda=[](bool){return false;};
         report<<"SPOTLIGHT_WAVE_MODE_INDEPENDENCE_AND_F6_CANCELLATION=PASS\n";
     }

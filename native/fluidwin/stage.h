@@ -86,7 +86,23 @@ class Manager {
         std::vector<Window> windows;
         size_t current = 0;
         RECT rect{},fromRect{},targetRect{};
-        double reflowAt=0;
+        double reflowAt=0, switchAt=0;
+        size_t previousSelection=0;
+        float switchAmount(double now)const{
+            return switchAt&&motion::enabled()?float(1-vetro::uscita(std::clamp((now-switchAt)/.20,0.,1.))):0.f;
+        }
+        void select(size_t member){
+            if(member==current)return;
+            previousSelection=current;current=member;
+            switchAt=motion::enabled()?vetro::secondi():0;
+        }
+        RECT frontImage(RECT r,float dpi,bool right)const{
+            const float amount=switchAmount(vetro::secondi());
+            const LONG pad=LONG(std::lround(3*dpi*amount));
+            InflateRect(&r,-pad,-pad);
+            OffsetRect(&r,LONG(std::lround((right?-1:1)*6*dpi*amount)),LONG(std::lround(-3*dpi*amount)));
+            return r;
+        }
         float lift=0;
         RECT presentation(float dpi,bool right)const{
             RECT r=rect;
@@ -120,7 +136,7 @@ class Manager {
             if(icon)icon->Release();icon=nullptr;
         }
         void swap(Card& o) noexcept {
-            rearImages.swap(o.rearImages);
+            rearImages.swap(o.rearImages);std::swap(switchAt,o.switchAt);std::swap(previousSelection,o.previousSelection);
             windows.swap(o.windows);std::swap(current,o.current);std::swap(rect,o.rect);std::swap(lift,o.lift);
             std::swap(fromRect,o.fromRect);std::swap(targetRect,o.targetRect);std::swap(reflowAt,o.reflowAt);
             std::swap(thumbnail,o.thumbnail);std::swap(bitmap,o.bitmap);std::swap(icon,o.icon);
@@ -147,7 +163,7 @@ class Manager {
             fromRect=rect;targetRect=position;reflowAt=now;
         }
         void fade(double to,double now){sample(now);fromOpacity=opacity;targetOpacity=to;transitionAt=now;if(!motion::enabled())opacity=fromOpacity=to;}
-        bool moving(double now)const{return reflowAt||(fromOpacity!=targetOpacity&&now-transitionAt<.18);}
+        bool moving(double now)const{return switchAmount(now)>0||reflowAt||(fromOpacity!=targetOpacity&&now-transitionAt<.18);}
         Window& source() { return windows[current % windows.size()]; }
     };
     struct Rail {
@@ -282,7 +298,7 @@ class Manager {
                                 if(source.valid())PostMessageW(source.hwnd,WM_CLOSE,0,0);
                             }else{
                                 const size_t n=card.windows.size();
-                                card.current=(card.current+n+(controlId==0?-1:1))%n;
+                                card.select((card.current+n+(controlId==0?-1:1))%n);wakeHover();
                                 owner->closePeek();owner->preview(*this,card);owner->draw(*this);
                             }
                             return true;
@@ -298,7 +314,7 @@ class Manager {
                 case WM_MOUSEWHEEL:
                     if(hover>=0&&hover<int(cards.size())&&cards[hover].windows.size()>1) {
                         auto& c=cards[hover]; const auto n=c.windows.size();
-                        c.current=(c.current+n+(GET_WHEEL_DELTA_WPARAM(w)>0?1:-1))%n;
+                        c.select((c.current+n+(GET_WHEEL_DELTA_WPARAM(w)>0?1:-1))%n);wakeHover();
                         owner->closePeek(); owner->preview(*this,c); owner->draw(*this);
                     } else { page=std::max(0,page+(GET_WHEEL_DELTA_WPARAM(w)>0?-1:1)); owner->rebuild(*this); }
                     return true;
@@ -728,7 +744,7 @@ private:
     void preview(Rail& rail,Card& c) {
         const Window& w=c.source();auto cached=stampa::lastImage(w.hwnd);const ULONGLONG at=cached?cached->at:0;
         if(c.registered==w.hwnd&&c.minimized==bool(IsIconic(w.hwnd))&&c.generation==rail.glass.giroRt&&c.snapshotAt==at&&!rail.hidden&&!rail.blocked&&!rail.suppressed&&(c.thumbnail||c.bitmap)) {
-            if(c.thumbnail){SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.presentation(rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_OPACITY;p.rcDestination=r;p.opacity=BYTE(std::lround(c.opacity*255));DwmUpdateThumbnailProperties(c.thumbnail,&p);}return;
+            if(c.thumbnail){SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.frontImage(c.presentation(rail.glass.dpi,settings.right),rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_OPACITY;p.rcDestination=r;p.opacity=BYTE(std::lround(c.opacity*(1-.22*c.switchAmount(vetro::secondi()))*255));DwmUpdateThumbnailProperties(c.thumbnail,&p);}return;
         }
         if(c.generation!=rail.glass.giroRt)c.rearImages={};
         if(c.generation!=rail.glass.giroRt&&c.icon){c.icon->Release();c.icon=nullptr;}
@@ -747,8 +763,8 @@ private:
         };
         if(IsIconic(w.hwnd)||settings.perspective){updateBitmap();if(!IsIconic(w.hwnd))requestCapture(w);}
         else if(SUCCEEDED(DwmRegisterThumbnail(rail.glass.fin,w.hwnd,&c.thumbnail))) {
-            SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.presentation(rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);
-            DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY|DWM_TNP_SOURCECLIENTAREAONLY;p.rcDestination=r;p.fVisible=TRUE;p.opacity=BYTE(std::lround(c.opacity*255));p.fSourceClientAreaOnly=FALSE;DwmUpdateThumbnailProperties(c.thumbnail,&p);
+            SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.frontImage(c.presentation(rail.glass.dpi,settings.right),rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);
+            DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY|DWM_TNP_SOURCECLIENTAREAONLY;p.rcDestination=r;p.fVisible=TRUE;p.opacity=BYTE(std::lround(c.opacity*(1-.22*c.switchAmount(vetro::secondi()))*255));p.fSourceClientAreaOnly=FALSE;DwmUpdateThumbnailProperties(c.thumbnail,&p);
             if(c.bitmap){c.bitmap->Release();c.bitmap=nullptr;}
             requestCapture(w);
         }else{updateBitmap();requestCapture(w);}
@@ -806,12 +822,18 @@ private:
                 if(auto b=snapshot(w,glass)){entry.source=image;entry.bitmap={b,[](ID2D1Bitmap* p){p->Release();}};}
             }
             auto back=project;
-            OffsetRect(&back.bounds,LONG((settings.right?-1:1)*layer*5*d),LONG(-layer*4*d));
-            if(perspective)drawProjectedBitmap(glass,entry.bitmap.get(),back,alpha*(1-.12f*layer));
+            const float amount=(card.previousSelection==(card.current+layer)%card.windows.size())?card.switchAmount(vetro::secondi()):0.f;
+            const float depth=layer*(1-amount);
+            const LONG room=settings.right?back.bounds.left:glass.W-back.bounds.right;
+            const LONG dx=std::min(std::max(0L,room-1),LONG(std::lround(depth*12*d)));
+            const LONG dy=std::min(std::max(0L,back.bounds.top),LONG(std::lround(depth*std::min(8.f,settings.spacing*.5f)*d)));
+            OffsetRect(&back.bounds,settings.right?-dx:dx,-dy);
+            back.bounds.bottom-=LONG(std::lround(depth*3*d));
+            if(perspective)drawProjectedBitmap(glass,entry.bitmap.get(),back,alpha*(.94f-.07f*depth));
             else if(entry.bitmap){
                 const auto size=entry.bitmap->GetPixelSize();
                 const auto dst=aspectFit(size.width,size.height,back.bounds);
-                glass.rt->DrawBitmap(entry.bitmap.get(),D2D1::RectF(dst.left,dst.top,dst.right,dst.bottom),alpha*(1-.12f*layer));
+                glass.rt->DrawBitmap(entry.bitmap.get(),D2D1::RectF(dst.left,dst.top,dst.right,dst.bottom),alpha*(.94f-.07f*depth));
             }
         }
         for(int i=layers;i<int(card.rearImages.size());++i)card.rearImages[i]={};
@@ -826,7 +848,8 @@ private:
         if(!path)return;
         glass.pen->SetColor(stageFill(glass,(.88f+.12f*card.lift)*alpha*settings.cardOpacity/100.f));
         glass.rt->FillGeometry(path,glass.pen);
-        drawProjectedBitmap(glass,card.bitmap,project,alpha);
+        const Projection image{card.frontImage(box,d,settings.right),project.right,project.yaw};
+        drawProjectedBitmap(glass,card.bitmap,image,alpha*(1-.22f*card.switchAmount(vetro::secondi())));
         path->Release();
         const RECT icon=projectedIcon(box,d);
         if(card.icon)glass.rt->DrawBitmap(card.icon,{float(icon.left),float(icon.top),float(icon.right),float(icon.bottom)},alpha);
@@ -900,7 +923,7 @@ private:
             drawRearCards(v,c,Projection{r,bool(settings.right)},alpha,false);
             const float cardAlpha=std::clamp(settings.cardOpacity,0,100)/100.0f;
             v.pen->SetColor(stageFill(v,(.88f+.12f*c.lift)*alpha*cardAlpha));v.rt->FillRoundedRectangle({f,8*d,8*d},v.pen);
-            if(c.bitmap){auto size=c.bitmap->GetPixelSize();RECT dest=r;dest.bottom-=int(25*d);dest=aspectFit(size.width,size.height,dest,false);v.rt->DrawBitmap(c.bitmap,{float(dest.left),float(dest.top),float(dest.right),float(dest.bottom)},alpha);}
+            if(c.bitmap){auto size=c.bitmap->GetPixelSize();RECT dest=c.frontImage(r,d,settings.right);dest.bottom-=int(25*d);dest=aspectFit(size.width,size.height,dest,false);v.rt->DrawBitmap(c.bitmap,{float(dest.left),float(dest.top),float(dest.right),float(dest.bottom)},alpha);}
             if(c.icon)v.rt->DrawBitmap(c.icon,{f.left+4*d,f.bottom-23*d,f.left+24*d,f.bottom-3*d},alpha);
             std::wstring label=w.name;if(c.windows.size()>1)label+=L" ("+std::to_wstring(c.current+1)+L"/"+std::to_wstring(c.windows.size())+L")";
             v.testo(label,rail.text,{f.left+28*d,f.bottom-25*d,f.right-4*d,f.bottom},v.inchiostro(alpha));
@@ -915,7 +938,10 @@ private:
                 const D2D1_RECT_F b{float(r.left),float(r.top),float(r.right),float(r.bottom)};
                 const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=(i==2?4:6)*d;
                 const float radius=(i==2?9:11)*d;
-                v.pen->SetColor(v.scuro?D2D1::ColorF(.08f,.09f,.11f,.72f):D2D1::ColorF(.98f,.98f,1.f,.84f));
+                POINT pointer{};GetCursorPos(&pointer);ScreenToClient(v.fin,&pointer);
+                const bool hot=PtInRect(&r,pointer),pressed=hot&&GetKeyState(VK_LBUTTON)<0;
+                const float shade=pressed?.85f:hot?.72f:.48f;
+                v.pen->SetColor(v.scuro?D2D1::ColorF(.08f,.09f,.11f,shade):D2D1::ColorF(.98f,.98f,1.f,shade));
                 v.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius),v.pen);
                 v.pen->SetColor(v.inchiostro());
                 if(i==2){
@@ -925,6 +951,8 @@ private:
                     const float direction=i==0?-1.f:1.f;
                     v.rt->DrawLine({x-direction*k,y-k},{x+direction*k,y},v.pen,1.5f*d);
                     v.rt->DrawLine({x+direction*k,y},{x-direction*k,y+k},v.pen,1.5f*d);
+                    for(auto p:{D2D1::Point2F(x-direction*k,y-k),D2D1::Point2F(x+direction*k,y),D2D1::Point2F(x-direction*k,y+k)})
+                        v.rt->FillEllipse(D2D1::Ellipse(p,.75f*d,.75f*d),v.pen);
                 }
             }
             if(card.windows.size()>1){
