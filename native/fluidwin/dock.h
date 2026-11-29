@@ -4833,8 +4833,8 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
         SetWindowLongPtrW(backdrop,GWLP_USERDATA,LONG_PTR(background));
         SetWindowPos(backdrop,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         InvalidateRect(backdrop,nullptr,TRUE);UpdateWindow(backdrop);
-        // Keep the fixture behind the Dock surface; HWND_TOPMOST alone would otherwise place it above the composition.
-        posizionaVetri();
+        // Keep the fixture behind the secondary Dock surface; HWND_TOPMOST alone would otherwise place it above the composition.
+        SetWindowPos(view.surface.fin,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         {ViewBinding binding(*this,&view);dirty=true;}
         pump(90);DwmFlush();
         if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light"))){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=33\n");return false;}
