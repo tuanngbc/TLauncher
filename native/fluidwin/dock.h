@@ -4874,7 +4874,20 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                 bool backgroundOnly=point.x>PAD&&point.x<float(size.cx)-PAD&&point.y>PAD&&point.y<float(size.cy)-PAD;
                 for(const auto& item:voci) if(point.x>=item.rett.left&&point.x<=item.rett.right&&point.y>=item.rett.top&&point.y<=item.rett.bottom) backgroundOnly=false;
                 if(!backgroundOnly){fprintf(stderr,"DOCK_BACKGROUND_SAMPLE_INVALID radius=%d theme-dark=%d\n",corner,int(dark));outputValid=false;}
-                DwmFlush();HDC screen=GetDC(nullptr);const COLORREF sample=GetPixel(screen,origin.x+LONG(point.x),origin.y+LONG(point.y));ReleaseDC(nullptr,screen);
+                DwmFlush();
+                HDC screen=GetDC(nullptr);
+                const COLORREF sample=GetPixel(screen,origin.x+LONG(point.x),origin.y+LONG(point.y));
+                ReleaseDC(nullptr,screen);
+                const LONG_PTR exStyle=GetWindowLongPtrW(view.surface.fin,GWL_EXSTYLE);
+                BYTE layerAlpha=255; DWORD layerFlags=0;
+                GetLayeredWindowAttributes(view.surface.fin,nullptr,&layerAlpha,&layerFlags);
+                ShowWindow(view.surface.fin,SW_HIDE); DwmFlush();
+                HDC hiddenDc=GetDC(nullptr);
+                const COLORREF hidden=GetPixel(hiddenDc,origin.x+LONG(point.x),origin.y+LONG(point.y));
+                ReleaseDC(nullptr,hiddenDc);
+                ShowWindow(view.surface.fin,SW_SHOWNOACTIVATE);
+                SetWindowPos(view.surface.fin,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                fprintf(stderr,"DOCK_GLASS_LAYER radius=%d theme-dark=%d visible=%06lx hidden=%06lx ex=%08lx layered-flags=%08lx alpha=%u dcomp-alpha=PREMULTIPLIED\n",corner,int(dark),sample,hidden,(unsigned long)exStyle,(unsigned long)layerFlags,unsigned(layerAlpha));
                 const int light=GetRValue(sample)+GetGValue(sample)+GetBValue(sample);
                 if(backgroundSample<0) backgroundSample=light;
                 else if(light<=backgroundSample){
