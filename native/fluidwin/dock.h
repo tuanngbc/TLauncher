@@ -4786,11 +4786,11 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     if(!view.surface.crea(L"TLauncher.Native.DockSecondary",::vetro::procedura<DockPresentation>,&view,false,1,false,true,true)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=3\n");return false;}
     view.initialize();
     const int oldMode=visibilityMode,oldEdge=lato,oldRadius=dockRadius;
-    const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;const float oldOpacity=opacita;
-    struct Restore {Motore* d;int mode,edge,radius;bool autohide,color,dark;D2D1_COLOR_F tint;float opacity;
-        ~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;d->autoNascondi=autohide;d->coloreAuto=color;d->fondoScuro=dark;d->coloreFondo=tint;d->impostaOpacita(opacity);}
-    }restore{this,oldMode,oldEdge,oldRadius,oldAuto,oldColor,oldDark,oldTint,oldOpacity};
-    visibilityMode=0;lato=0;autoNascondi=false;impostaOpacita(.35f);
+    const bool oldAuto=autoNascondi,oldColor=coloreAuto,oldDark=fondoScuro;const auto oldTint=coloreFondo;
+    struct Restore {Motore* d;int mode,edge,radius;bool autohide,color,dark;D2D1_COLOR_F tint;
+        ~Restore(){d->visibilityMode=mode;d->lato=edge;d->dockRadius=radius;d->autoNascondi=autohide;d->coloreAuto=color;d->fondoScuro=dark;d->coloreFondo=tint;}
+    }restore{this,oldMode,oldEdge,oldRadius,oldAuto,oldColor,oldDark,oldTint};
+    visibilityMode=0;lato=0;autoNascondi=false;
     {ViewBinding binding(*this,&view);nascostoSchermoIntero=false;dirty=true;}
     MONITORINFO mi{sizeof(mi)};GetMonitorInfoW(display,&mi);
     POINT away{mi.rcMonitor.left+40,mi.rcMonitor.top+40};SetCursorPos(away.x,away.y);
