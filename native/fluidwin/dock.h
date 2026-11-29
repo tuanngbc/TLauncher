@@ -1344,9 +1344,12 @@ private:
         if(!dockMaterial) SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
         const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(v,34,&noBorder,sizeof(noBorder));
         const int noNonClient=1;DwmSetWindowAttribute(v,DWMWA_NCRENDERING_POLICY,&noNonClient,sizeof(noNonClient));
-        // Dock glass is clipped by the explicit rounded HWND region; extending the DWM frame over the entire client creates a rectangular material outside that region.`n        MARGINS mg = dockMaterial ? MARGINS{0, 0, 0, 0} : MARGINS{-1, -1, -1, -1};\n        DwmExtendFrameIntoClientArea(v, &mg);
+        // Dock glass is clipped by the explicit rounded HWND region; extending the DWM frame over the entire client creates a rectangular material outside that region.
+        MARGINS mg = dockMaterial ? MARGINS{0, 0, 0, 0} : MARGINS{-1, -1, -1, -1};
+        DwmExtendFrameIntoClientArea(v, &mg);
         BOOL scuro = temaScuro(); DwmSetWindowAttribute(v, DWMWA_USE_IMMERSIVE_DARK_MODE, &scuro, sizeof(scuro));
-        // System backdrop is rectangular even with SetWindowRgn; Dock uses region-aware blur below.`n        int tipo = dockMaterial?0:3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
+        // System backdrop is rectangular even with SetWindowRgn; Dock uses region-aware blur below.
+        int tipo = dockMaterial?0:3; DwmSetWindowAttribute(v, DWMWA_SYSTEMBACKDROP_TYPE, &tipo, sizeof(tipo));
         if(dockMaterial){
             // SystemBackdrop paints a full rectangular material even outside an
             // HWND region (verified by composited pixels). The native accent blur
