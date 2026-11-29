@@ -14,12 +14,28 @@ try{
     Toggle '--startup-enable'
     $tasks=@(Get-ScheduledTask -TaskName $name)
     if($tasks.Count -ne 1){throw 'Duplicate startup task'}
-    [xml]$xml=Export-ScheduledTask -TaskName $name
+    $raw=Export-ScheduledTask -TaskName $name
+    $raw|Set-Content (Join-Path $Evidence 'startup-task.xml')
+    [xml]$xml=$raw
     $t=$xml.Task
-    if($t.Triggers.LogonTrigger.UserId -ne $sid -or $t.Triggers.LogonTrigger.Delay -or
-       $t.Principals.Principal.UserId -ne $sid -or $t.Principals.Principal.LogonType -ne 'InteractiveToken' -or
-       $t.Principals.Principal.RunLevel -ne 'LeastPrivilege' -or $t.Actions.Exec.Command -ine $Exe -or
-       $t.Actions.Exec.WorkingDirectory -ine (Split-Path -Parent $Exe)){throw 'Incorrect startup task identity or policy'}
+    function Resolve-Sid([string]$identity){
+        if($identity -match '^S-1-'){return ([Security.Principal.SecurityIdentifier]::new($identity)).Value}
+        return ([Security.Principal.NTAccount]::new($identity)).Translate([Security.Principal.SecurityIdentifier]).Value
+    }
+    $actual=[ordered]@{
+        triggerUser=[string]$t.Triggers.LogonTrigger.UserId
+        delay=[string]$t.Triggers.LogonTrigger.Delay
+        principalUser=[string]$t.Principals.Principal.UserId
+        logonType=[string]$t.Principals.Principal.LogonType
+        runLevel=[string]$t.Principals.Principal.RunLevel
+        command=[string]$t.Actions.Exec.Command
+        workingDirectory=[string]$t.Actions.Exec.WorkingDirectory
+    }
+    $actual|ConvertTo-Json -Compress|Write-Host
+    if((Resolve-Sid $actual.triggerUser) -ne $sid -or ($actual.delay -and [Xml.XmlConvert]::ToTimeSpan($actual.delay).Ticks -ne 0) -or
+       (Resolve-Sid $actual.principalUser) -ne $sid -or $actual.logonType -ne 'InteractiveToken' -or
+       $actual.runLevel -ne 'LeastPrivilege' -or $actual.command -ine $Exe -or
+       $actual.workingDirectory -ine (Split-Path -Parent $Exe)){throw 'Incorrect startup task identity or policy'}
     Toggle '--startup-disable'
     if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){throw 'Startup task was not removed'}
     'AT_LOGON=PASS','CURRENT_USER_INTERACTIVE=PASS','LEAST_PRIVILEGE=PASS','EXECUTABLE_AND_CWD=PASS','IDEMPOTENCE=PASS','DISABLE=PASS'|Set-Content (Join-Path $Evidence 'startup-task.txt')
