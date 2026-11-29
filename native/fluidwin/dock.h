@@ -4823,13 +4823,18 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!backdrop){fprintf(stderr,"DOCK_BACKDROP_CREATE_FAILED\n");return false;}
     struct RemoveBackdrop{HWND h;~RemoveBackdrop(){DestroyWindow(h);}} removeBackdrop{backdrop};
-    bool outputValid=true;std::unordered_map<int,int> backgroundOnBlack;
-    for(int corner:{0,8,24,64})for(bool dark:{false,true}){
-        const COLORREF background=dark?RGB(255,255,255):RGB(0,0,0);
+    bool outputValid=true;
+    // Hold visual state fixed while changing only the external background.
+    for(bool dark:{false,true}) for(int corner:{0,8,24,64}){
+        ciAppearance(corner,dark);
+        int backgroundSample=-1;
+        for(bool white:{false,true}){
+        const COLORREF background=white?RGB(255,255,255):RGB(0,0,0);
         SetWindowLongPtrW(backdrop,GWLP_USERDATA,LONG_PTR(background));
         SetWindowPos(backdrop,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         InvalidateRect(backdrop,nullptr,TRUE);UpdateWindow(backdrop);
-        ciAppearance(corner,dark);
+        // Keep the fixture behind the Dock surface; HWND_TOPMOST alone would otherwise place it above the composition.
+        posizionaVetri();
         {ViewBinding binding(*this,&view);dirty=true;}
         pump(90);DwmFlush();
         if(!snapshot(view.surface.fin,L"secondary-expanded-radius-"+std::to_wstring(corner)+(dark?L"-dark":L"-light"))){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=33\n");return false;}
@@ -4866,11 +4871,14 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
             if(voci.size()>=2){
                 const auto point=fis((voci[0].rett.right+voci[1].rett.left)*.5f,yBaseIcone()+PAD*.2f);
+                bool backgroundOnly=point.x>PAD&&point.x<float(size.cx)-PAD&&point.y>PAD&&point.y<float(size.cy)-PAD;
+                for(const auto& item:voci) if(point.x>=item.rett.left&&point.x<=item.rett.right&&point.y>=item.rett.top&&point.y<=item.rett.bottom) backgroundOnly=false;
+                if(!backgroundOnly){fprintf(stderr,"DOCK_BACKGROUND_SAMPLE_INVALID radius=%d theme-dark=%d\n",corner,int(dark));outputValid=false;}
                 DwmFlush();HDC screen=GetDC(nullptr);const COLORREF sample=GetPixel(screen,origin.x+LONG(point.x),origin.y+LONG(point.y));ReleaseDC(nullptr,screen);
                 const int light=GetRValue(sample)+GetGValue(sample)+GetBValue(sample);
-                if(!dark)backgroundOnBlack[corner]=light;
-                else if(light<=backgroundOnBlack[corner]){
-                    fprintf(stderr,"DOCK_BACKGROUND_NOT_TRANSMITTING radius=%d black-sum=%d white-sum=%d\n",corner,backgroundOnBlack[corner],light);outputValid=false;
+                if(backgroundSample<0) backgroundSample=light;
+                else if(light<=backgroundSample){
+                    fprintf(stderr,"DOCK_BACKGROUND_NOT_TRANSMITTING radius=%d theme-dark=%d black-sum=%d white-sum=%d\n",corner,int(dark),backgroundSample,light);outputValid=false;
                 }
             }
             if(!vetro||!GetPropW(vetro,L"TLauncher.Native.DockRegionBlur")){fprintf(stderr,"DOCK_NATIVE_REGION_BLUR_UNAVAILABLE\n");return false;}
@@ -4887,6 +4895,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                     fprintf(stderr,"DOCK_COMPOSITED_CORNER radius=%d dark=%d actual=%06lx expected=%06lx HWND-mask=%d without-glass=%06lx\n",corner,int(dark),actual,background,int(masked),withoutGlass);outputValid=false;
                 }
             }
+        }
         }
     }
     ShowWindow(backdrop,SW_HIDE);
