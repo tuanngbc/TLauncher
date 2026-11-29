@@ -134,7 +134,8 @@ try{
         $record.state='committed'
         $temp=$journal+'.new'
         [IO.File]::WriteAllText($temp,($record|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-        [IO.File]::Replace($temp,$journal,$null)
+        $previous=Join-Path $base ('migration-v1-before-commit-'+[Guid]::NewGuid().ToString('N')+'.json')
+        [IO.File]::Replace($temp,$journal,$previous)
         Remove-Item -LiteralPath $pending
     }catch{Undo-Import;throw}
 }finally{
