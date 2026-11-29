@@ -22,7 +22,13 @@ try{
         if($identity -match '^S-1-'){return ([Security.Principal.SecurityIdentifier]::new($identity)).Value}
         return ([Security.Principal.NTAccount]::new($identity)).Translate([Security.Principal.SecurityIdentifier]).Value
     }
+    # Export-ScheduledTask may omit default RunLevel. Query the effective
+    # registered principal through Task Scheduler's API instead.
+    $service=New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $effectiveRunLevel=[int]$service.GetFolder('\').GetTask($name).Definition.Principal.RunLevel
     $actual=[ordered]@{
+        effectiveRunLevel=$effectiveRunLevel
         triggerUser=[string]$t.Triggers.LogonTrigger.UserId
         delay=[string]$t.Triggers.LogonTrigger.Delay
         principalUser=[string]$t.Principals.Principal.UserId
@@ -34,7 +40,7 @@ try{
     $actual|ConvertTo-Json -Compress|Write-Host
     if((Resolve-Sid $actual.triggerUser) -ne $sid -or ($actual.delay -and [Xml.XmlConvert]::ToTimeSpan($actual.delay).Ticks -ne 0) -or
        (Resolve-Sid $actual.principalUser) -ne $sid -or $actual.logonType -ne 'InteractiveToken' -or
-       $actual.runLevel -ne 'LeastPrivilege' -or $actual.command -ine $Exe -or
+       ($effectiveRunLevel -ne 0 -or ($actual.runLevel -and $actual.runLevel -ne 'LeastPrivilege')) -or $actual.command -ine $Exe -or
        $actual.workingDirectory -ine (Split-Path -Parent $Exe)){throw 'Incorrect startup task identity or policy'}
     Toggle '--startup-disable'
     if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){throw 'Startup task was not removed'}
