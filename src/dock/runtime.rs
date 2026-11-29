@@ -11,9 +11,11 @@ pub(super) enum Command {
     #[cfg(test)] InspectSettings { reply:Sender<Vec<(String,usize,bool,bool)>> },
     #[cfg(test)] InspectStageSettings { reply:Sender<Vec<(String,usize,bool)>> },
     #[cfg(test)] Inspect { reply:Sender<Vec<usize>>, paint:bool },
+    #[cfg(test)] FollowSample { screens:Option<Vec<super::Display>>, point:windows_sys::Win32::Foundation::POINT, blocked:bool, at:std::time::Instant,
+        reply:Sender<(Vec<(usize,windows_sys::Win32::Foundation::RECT)>,Vec<usize>,bool)> },
 }
 #[derive(Debug)]
-pub enum Event { Edit(super::Edit), Error(String), Utility(super::HostAction), WinKey(String), Taskbar(super::TaskbarStatus) }
+pub enum Event { Edit(super::Edit), WeatherLocation(serde_json::Value), Error(String), Utility(super::HostAction), WinKey(String), Taskbar(super::TaskbarStatus) }
 
 pub struct Runtime {
     control: usize,
@@ -23,9 +25,11 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn new(options: Options, owner:usize) -> Result<Self,String> {
+        super::corners::configure(options.appearance.corners);
         let (commands,receiver)=mpsc::channel();let (events_tx,events)=mpsc::channel();
         let (ready_tx,ready)=mpsc::sync_channel(1);
         let thread=std::thread::Builder::new().name("Deskland Dock & Stage".into()).spawn(move || {
+            super::window_lease::recover_orphans_once();
             super::run(options,owner,receiver,events_tx,ready_tx);
         }).map_err(|e|e.to_string())?;
         match ready.recv() {
@@ -33,12 +37,12 @@ impl Runtime {
             result=>{let _=thread.join();Err(match result {Ok(Err(error))=>error,_=>"Dock initialization ended without readiness".into()})}
         }
     }
-    fn send(&self,command:Command) {
+    pub(super) fn send(&self,command:Command) {
         if self.commands.send(command).is_ok() {
             unsafe {windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(self.control as _,super::WM_CONFIG,0,0);}
         }
     }
-    pub fn configure(&self,options:Options) {self.send(Command::Configure(options));}
+    pub fn configure(&self,options:Options) {super::corners::configure(options.appearance.corners);self.send(Command::Configure(options));}
     pub fn set_taskbar_hidden(&self,hidden:bool){self.send(Command::Taskbar(hidden));}
     pub fn focus(&self){self.send(Command::Focus);}
     pub fn suspend(&self,on:bool) {self.send(Command::Suspend(on));}
@@ -189,6 +193,69 @@ mod tests {
         options.stage_display.custom.push(selected.id.clone());runtime.configure(options);
         let restored=runtime.inspect();
         assert_eq!(restored.len(),1);assert!(fits(restored[0],selected.bounds));
+    }
+    #[test]
+    #[ignore = "real four-edge Dock and top popup placement; hosted Windows only"]
+    fn native_four_edge_dock_keeps_top_popups_inside_the_display() {
+        use super::super::{displays,DockSide,DisplayMode,control_center,panel_chrome,glass_probe::Layer};
+        use windows_sys::Win32::{Foundation::*,Graphics::{Dwm::DwmFlush,Gdi::*},UI::WindowsAndMessaging::*};
+        use std::{ptr,time::{Duration,Instant}};
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(),Ok("true"));
+        let display=displays().into_iter().find(|d|d.primary).unwrap();
+        let mut options=Options{enabled:true,..Default::default()};
+        options.dock_display.mode=DisplayMode::Primary;
+        options.appearance.reduced_motion=true;
+        options.appearance.position=DockSide::Top;
+        let runtime=Runtime::new(options.clone(),0).unwrap();
+        let mut old=Vec::new();
+        for side in [DockSide::Top,DockSide::Left,DockSide::Right,DockSide::Bottom,DockSide::Top] {
+            options.appearance.position=side;runtime.configure(options.clone());
+            let handles=runtime.inspect_with_paint(true);assert_eq!(handles.len(),1);
+            let owner=handles[0] as HWND;old.push(owner as usize);
+            unsafe {
+                let mut bounds:RECT=std::mem::zeroed();assert_ne!(GetWindowRect(owner,&mut bounds),0);
+                assert!(bounds.left>=display.work.left&&bounds.right<=display.work.right&&bounds.top>=display.work.top&&bounds.bottom<=display.work.bottom);
+                if side!=DockSide::Top{continue;}
+                assert!(bounds.top<display.work.top+40,"top Dock must remain at the selected top edge");
+                let anchor=panel_chrome::Anchor{point:POINT{x:(bounds.left+bounds.right)/2,y:bounds.bottom},side,dark:true,transparency:30};
+                control_center::show_list(owner,anchor,control_center::View{title:"Top Dock".into(),hint:"Synthetic placement fixture".into(),
+                    cards:vec![control_center::Card{title:"Below the Dock".into(),hint:"Keyboard and pointer use the same popup".into(),icon:None,action:None}],metrics:None});
+                let popup=control_center::window(owner).unwrap();
+                let until=Instant::now()+Duration::from_millis(500);
+                while Instant::now()<until {
+                    let mut msg:MSG=std::mem::zeroed();for _ in 0..64{if PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)==0{break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let mut panel:RECT=std::mem::zeroed();assert_ne!(GetWindowRect(popup,&mut panel),0);
+                assert!(panel.top>=bounds.bottom&&panel.bottom<=display.work.bottom&&panel.left>=display.bounds.left&&panel.right<=display.bounds.right);
+                DwmFlush();
+                let (left,top,right,bottom)=(bounds.left.min(panel.left),bounds.top,bounds.right.max(panel.right),panel.bottom);
+                let (w,h)=(right-left,bottom-top);let mut pixels=Layer::new(w,h).unwrap();
+                let dc=GetDC(ptr::null_mut());assert_ne!(BitBlt(pixels.dc(),0,0,w,h,dc,left,top,SRCCOPY|CAPTUREBLT),0);ReleaseDC(ptr::null_mut(),dc);GdiFlush();
+                let rgba=pixels.pixels().chunks_exact(4).flat_map(|p|[p[2],p[1],p[0],255]).collect::<Vec<_>>();
+                if let Some(root)=std::env::var_os("TUANPC_DESK_STAGE_EVIDENCE") {
+                    let root=std::path::PathBuf::from(root);std::fs::create_dir_all(&root).unwrap();
+                    image::save_buffer(root.join("dock-top-popup.png"),&rgba,w as u32,h as u32,image::ColorType::Rgba8).unwrap();
+                }
+                control_center::close_for(owner);assert_eq!(IsWindow(popup),0);
+            }
+        }
+        for corners in [super::super::CornerStyle::Rounded,super::super::CornerStyle::Small,super::super::CornerStyle::Square]{
+            options.appearance.corners=corners;runtime.configure(options.clone());
+            let handles=runtime.inspect_with_paint(true);assert_eq!(handles.len(),1);
+            assert_eq!(super::super::corners::current(),corners);
+            unsafe{
+                let hwnd=handles[0] as HWND;let mut bounds:RECT=std::mem::zeroed();assert_ne!(GetWindowRect(hwnd,&mut bounds),0);DwmFlush();
+                let (w,h)=(bounds.right-bounds.left,bounds.bottom-bounds.top);let mut pixels=Layer::new(w,h).unwrap();
+                let dc=GetDC(ptr::null_mut());assert_ne!(BitBlt(pixels.dc(),0,0,w,h,dc,bounds.left,bounds.top,SRCCOPY|CAPTUREBLT),0);ReleaseDC(ptr::null_mut(),dc);GdiFlush();
+                if let Some(root)=std::env::var_os("TUANPC_DESK_STAGE_EVIDENCE"){
+                    let rgba=pixels.pixels().chunks_exact(4).flat_map(|p|[p[2],p[1],p[0],255]).collect::<Vec<_>>();
+                    image::save_buffer(std::path::PathBuf::from(root).join(format!("dock-corners-{}.png",corners.key())),&rgba,w as u32,h as u32,image::ColorType::Rgba8).unwrap();
+                }
+            }
+        }
+        drop(runtime);super::super::corners::configure(super::super::CornerStyle::Rounded);for hwnd in old{assert_eq!(unsafe{IsWindow(hwnd as HWND)},0);}
+        println!("DOCK_EDGES four_positions=PASS top_popup_below=PASS corners=rounded,small,square reconfigure=PASS teardown=PASS physical_mixed_dpi=NOT_VERIFIED");
     }
     #[test]
     #[ignore = "real isolated Windows HWND/thread lifecycle; explicitly run in CI"]

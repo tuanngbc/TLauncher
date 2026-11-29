@@ -34,6 +34,73 @@ fn main() {
 
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.contains("windows") && target.contains("msvc") {
+        println!("cargo:rerun-if-changed=third_party/fluidwin/motion_upstream.h");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/motion_renderer.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/fixture_crash.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/index_upstream.h");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/index_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/upstream");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/shell_menu_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/window_lease.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/audio_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/stack_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/snap_accessibility.h");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/control_access_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/sensors_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/static_capture_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/osd_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/headphones_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/forecast_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/cursor_recovery_lab.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/app_menu_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/shelf_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/wave_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/calendar_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/notifications_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/news_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/recycle_bridge.cpp");
+        println!("cargo:rerun-if-changed=third_party/fluidwin/media_bridge.cpp");
+        cc::Build::new()
+            .cpp(true)
+            .debug(true)
+            .flag("/std:c++17")
+            .flag("/utf-8")
+            .flag("/EHsc")
+            .define("NOMINMAX", None)
+            .define("WIN32_LEAN_AND_MEAN", None)
+            .file("third_party/fluidwin/motion_renderer.cpp")
+            .file("third_party/fluidwin/fixture_crash.cpp")
+            .file("third_party/fluidwin/index_bridge.cpp")
+            .file("third_party/fluidwin/shell_menu_bridge.cpp")
+            .file("third_party/fluidwin/window_lease.cpp")
+            .file("third_party/fluidwin/audio_bridge.cpp")
+            .file("third_party/fluidwin/stack_bridge.cpp")
+            .file("third_party/fluidwin/control_access_bridge.cpp")
+            .file("third_party/fluidwin/sensors_bridge.cpp")
+            .file("third_party/fluidwin/static_capture_bridge.cpp")
+            .file("third_party/fluidwin/osd_bridge.cpp")
+            .file("third_party/fluidwin/headphones_bridge.cpp")
+            .file("third_party/fluidwin/forecast_bridge.cpp")
+            .file("third_party/fluidwin/cursor_recovery_lab.cpp")
+            .file("third_party/fluidwin/app_menu_bridge.cpp")
+            .file("third_party/fluidwin/shelf_bridge.cpp")
+            .file("third_party/fluidwin/wave_bridge.cpp")
+            .file("third_party/fluidwin/calendar_bridge.cpp")
+            .file("third_party/fluidwin/notifications_bridge.cpp")
+            .file("third_party/fluidwin/news_bridge.cpp")
+            .file("third_party/fluidwin/recycle_bridge.cpp")
+            .file("third_party/fluidwin/media_bridge.cpp")
+            .compile("tlauncher_fluidwin_motion");
+        println!("cargo:rustc-link-lib=d3dcompiler");
+        println!("cargo:rustc-link-lib=uuid");
+        println!("cargo:rustc-link-lib=ole32");
+        println!("cargo:rustc-link-lib=shell32");
+        println!("cargo:rustc-link-lib=winmm");
+        println!("cargo:rustc-link-lib=windowscodecs");
+        println!("cargo:rustc-link-lib=shcore");
+        for lib in ["d2d1","dwrite","dwmapi","oleaut32","runtimeobject","shlwapi","advapi32","version","dxva2","propsys","setupapi"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
         let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
         let manifest_path = manifest_dir.join("app.manifest");
         // Both the shipping executable and native test harness need the
@@ -43,6 +110,9 @@ fn main() {
 
         let rc_exe = find_rc_exe().expect("Không tìm thấy rc.exe của Windows SDK để nhúng assets/app.ico");
         let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+        if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true"){
+            println!("cargo:rustc-link-arg=/MAP:{}",out_dir.join("native-symbols.map").display());
+        }
         let res_out = out_dir.join("app.res");
         let rc_in = manifest_dir.join("app.rc");
         let status = Command::new(&rc_exe)

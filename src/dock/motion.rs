@@ -2,12 +2,22 @@
 use std::{time::Instant,sync::atomic::{AtomicU32,AtomicBool,Ordering}};
 use serde_json::{Value,json};
 
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+#[repr(u32)]
+pub(crate) enum WindowEffect { #[default] Windows, Scale, Genie, Drop }
+impl WindowEffect {
+    pub(crate) fn name(self)->&'static str{
+        match self{Self::Windows=>"windows",Self::Scale=>"scale",Self::Genie=>"genie",Self::Drop=>"drop"}
+    }
+    pub(super) fn mesh(self)->bool{matches!(self,Self::Genie|Self::Drop)}
+}
+
 /// The main settings owner persists this once; both native UI threads read
 /// the same snapshot. Durations are captured by each new transition.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) struct Settings { pub enabled:bool,pub speed:u32,pub respect_system:bool,pub scale_windows:bool }
+pub(crate) struct Settings { pub enabled:bool,pub speed:u32,pub respect_system:bool,pub window_effect:WindowEffect }
 impl Default for Settings{
-    fn default()->Self{Self{enabled:true,speed:70,respect_system:true,scale_windows:false}}
+    fn default()->Self{Self{enabled:true,speed:70,respect_system:true,window_effect:WindowEffect::Windows}}
 }
 fn normalize_speed(value:&Value)->u32{
     let Some(value)=value.as_f64().filter(|v|v.is_finite()&&*v>0.0)else{return 70;};
@@ -18,7 +28,8 @@ impl Settings {
         Self{enabled:value["animationsEnabled"].as_bool().unwrap_or(true),
             speed:normalize_speed(&value["animationSpeed"]),
             respect_system:value["respectSystemReducedMotion"].as_bool().unwrap_or(true),
-            scale_windows:value["windowEffect"].as_str()==Some("scale")}
+            window_effect:match value["windowEffect"].as_str(){
+                Some("scale")=>WindowEffect::Scale,Some("genie")=>WindowEffect::Genie,Some("drop")=>WindowEffect::Drop,_=>WindowEffect::Windows}}
     }
     pub fn from_profile(root:&Value,legacy:&Value)->Self{
         if root["motion"].is_object(){return Self::from_json(&root["motion"]);}
@@ -29,10 +40,11 @@ impl Settings {
     }
     pub fn json(self)->Value{
         json!({"animationsEnabled":self.enabled,"animationSpeed":self.speed as f64/100.0,
-            "respectSystemReducedMotion":self.respect_system,"windowEffect":if self.scale_windows{"scale"}else{"windows"}})
+            "respectSystemReducedMotion":self.respect_system,"windowEffect":self.window_effect.name()})
     }
-    fn packed(self)->u32{self.speed|((self.enabled as u32)<<8)|((self.respect_system as u32)<<9)|((self.scale_windows as u32)<<10)}
-    fn unpack(v:u32)->Self{Self{speed:v&255,enabled:v&256!=0,respect_system:v&512!=0,scale_windows:v&1024!=0}}
+    fn packed(self)->u32{self.speed|((self.enabled as u32)<<8)|((self.respect_system as u32)<<9)|((self.window_effect as u32)<<10)}
+    fn unpack(v:u32)->Self{Self{speed:v&255,enabled:v&256!=0,respect_system:v&512!=0,window_effect:
+        match v>>10{1=>WindowEffect::Scale,2=>WindowEffect::Genie,3=>WindowEffect::Drop,_=>WindowEffect::Windows}}}
     fn allowed(self,system:bool)->bool{self.enabled&&(!self.respect_system||system)}
     fn duration(self,base:u32)->u32{((base as f64*100.0/self.speed as f64).round() as u32).max(1)}
 }
@@ -41,7 +53,9 @@ static SYSTEM:AtomicBool=AtomicBool::new(true);
 pub(crate) fn scale_experiment_available()->bool{cfg!(test)||crate::trial::active()}
 pub(crate) fn settings()->Settings{
     let mut s=Settings::unpack(ACTIVE.load(Ordering::Relaxed));
-    s.scale_windows &= scale_experiment_available();
+    if !scale_experiment_available() || (s.window_effect.mesh() && !cfg!(target_env="msvc")){
+        s.window_effect=WindowEffect::Windows;
+    }
     s
 }
 pub(crate) fn configure(value:Settings){
@@ -75,6 +89,12 @@ impl Span{
     pub fn new(base:u32)->Self{Self::fixed(duration(base))}
     pub fn hover()->Self{Self::fixed(hover_ms())}
     pub fn fixed(duration:u32)->Self{Self{start:Instant::now(),duration:duration.max(1)}}
+    pub(super) fn resume(base:u32,progress:f64)->Self{
+        let mut span=Self::new(base);
+        let elapsed=std::time::Duration::from_secs_f64(progress.clamp(0.0,1.0)*f64::from(span.duration)/1000.0);
+        if let Some(start)=span.start.checked_sub(elapsed){span.start=start;}
+        span
+    }
     pub fn progress(self)->f32{(self.start.elapsed().as_secs_f32()*1000.0/self.duration as f32).clamp(0.0,1.0)}
     #[cfg(test)]
     pub(crate) fn ms(self)->u32{self.duration}
@@ -187,8 +207,8 @@ mod tests {
         assert_eq!(Settings::from_profile(&json!({}),&json!({"animationSpeed":100})),Settings::default());
         assert_eq!(Settings::from_profile(&json!({}),&json!({"animationSpeed":125})).speed,125);
         assert_eq!(Settings::default().speed,70);
-        assert!(!Settings::default().scale_windows);
-        let scale=Settings{scale_windows:true,..Settings::default()};
+        assert_eq!(Settings::default().window_effect,WindowEffect::Windows);
+        let scale=Settings{window_effect:WindowEffect::Scale,..Settings::default()};
         assert_eq!(Settings::from_json(&scale.json()),scale);
         assert_eq!(Settings::unpack(scale.packed()),scale);
         assert_eq!(Settings::from_profile(&json!({"motion":{"animationSpeed":0.75}}),&json!({})).speed,75);

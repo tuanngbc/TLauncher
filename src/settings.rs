@@ -587,6 +587,7 @@ fn open_fallback(state: &State) {
 
 /// Cập nhật giao diện theo trạng thái thật (gọi sau mỗi lần vòng lặp chính áp dụng thay đổi).
 pub fn sync(state: &State) {
+    if let Some(hwnd)=hwnd(){unsafe{crate::dock::corners::apply_dwm(hwnd);}}
     UI.with(|u| {
         let mut b = u.borrow_mut();
         let Some(ui) = b.as_mut() else { return };
@@ -645,6 +646,7 @@ unsafe fn display_menu(owner: HWND, button: HWND, stage: bool) {
     add(2, "Chỉ màn hình chính", target.mode == DisplayMode::Primary);
     add(3, "Chọn một màn hình", target.mode == DisplayMode::Selected);
     add(4, "Tự chọn nhiều màn hình", target.mode == DisplayMode::Custom);
+    if !stage{add(5,"Theo chuột ở cạnh màn hình",target.mode==DisplayMode::Follow);}
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     for (i,d) in displays.iter().take(32).enumerate() {
         let label = format!("{} · {} × {} · {} DPI{}{}", d.name.replace('&',"&&"),
@@ -687,12 +689,16 @@ unsafe fn display_menu(owner: HWND, button: HWND, stage: bool) {
                 appearance_edits.push(next);
                 AppendMenuW(look,MF_STRING|if checked{MF_CHECKED}else{0},3000+appearance_edits.len()-1,wide(label).as_ptr());
             };
-            for (position,title) in [(DockSide::Bottom,"Cạnh dưới"),(DockSide::Left,"Cạnh trái"),(DockSide::Right,"Cạnh phải")]{
+            for (position,title) in [(DockSide::Bottom,"Cạnh dưới"),(DockSide::Top,"Cạnh trên"),(DockSide::Left,"Cạnh trái"),(DockSide::Right,"Cạnh phải")]{
                 item(title,appearance.position==position,Appearance{position,..appearance.clone()});
             }
             AppendMenuW(look,MF_SEPARATOR,0,std::ptr::null());
             for (theme,title) in [(DockTheme::Auto,"Theo màu hệ thống"),(DockTheme::Light,"Giao diện sáng"),(DockTheme::Dark,"Giao diện tối")]{
                 item(title,appearance.theme==theme,Appearance{theme,..appearance.clone()});
+            }
+            for (corners,vi,en,zh) in [(crate::dock::CornerStyle::Rounded,"Góc bo tròn","Rounded corners","圆角"),
+                (crate::dock::CornerStyle::Small,"Góc bo nhẹ","Small corners","小圆角"),(crate::dock::CornerStyle::Square,"Góc vuông","Square corners","直角")]{
+                item(crate::launcher::localized(vi,en,zh),appearance.corners==corners,Appearance{corners,..appearance.clone()});
             }
             AppendMenuW(look,MF_SEPARATOR,0,std::ptr::null());
             for (size,title) in [(80,"Dock nhỏ · 80%"),(100,"Dock chuẩn · 100%"),(125,"Dock lớn · 125%")]{
@@ -910,6 +916,7 @@ unsafe fn display_menu(owner: HWND, button: HWND, stage: bool) {
     match command {
         1 => target.mode=DisplayMode::All,
         2 => target.mode=DisplayMode::Primary,
+        5 if !stage=>target.mode=DisplayMode::Follow,
         3 => {
             target.mode=DisplayMode::Selected;
             if target.selected.is_none() { target.selected=displays.first().map(|d| d.id.clone()); }

@@ -1,0 +1,2188 @@
+// Impostazioni di FluidWin: valori salvati in HKCU\Software\FluidWin\Impostazioni e la finestra per cambiarli
+// (dal menu dell'icona di FluidWin o dal centro di controllo). Ogni cambio si applica subito.
+#pragma once
+#include "tlauncher_identity.h"
+#include "tdesk_startup.h"
+#include "vetro.h"
+#include "motion.h"
+#include "testi.h"
+#include "cursori.h"
+#include "pool.h"
+#include "sfondi.h"
+#include "stage.h"
+#include "desktop_clock.h"
+#include "shortcuts.h"
+#include "app_organization.h"
+#include "../wallpaper/settings.h"
+#include <shellapi.h>   // DragAcceptFiles: il pacchetto di cursori si trascina nella finestra
+#include <windowsx.h>
+#include <commdlg.h>   // ChooseColorW: il colore del dock scelto a piacere
+#include <vector>
+#include <functional>
+#include <string>
+#include <utility>
+
+namespace impostazioni {
+
+struct Valori {
+    stage::Settings stage;
+    std::array<desktopclock::Settings,2> clocks;
+    int dockVisibility=1,dockBarLength=64,dockBarThickness=4,dockBarOpacity=80,dockBarOpenDelay=120,dockBarCloseDelay=650;
+    int captureFps=30;
+    bool captureAudio=true;
+    std::wstring captureFolder;
+    int startMode=0,startScale=100;
+    std::wstring startIcon;
+    int dockBarInset=3,dockBarAlignment=1,dockBarOffset=50,dockBarRadius=4,dockCornerRadius=-1,dockCustomRadius=12;
+    bool dockBarFullscreen=false;
+    bool spotlightEnabled=true,spotlightAltSpace=true;
+    bool spotlightAnimation=true,fullscreenWave=false;
+    int motionPolicy=0;
+    int spotlightAnimationSpeed=70,launcherAnimationSpeed=70;
+    int spotlightMode=1,spotlightCompactTint=100,spotlightFullscreenTint=100;
+    shortcuts::Key spotlightShortcut{},stageShortcut{MOD_CONTROL|MOD_ALT|MOD_WIN,'S'};
+    std::array<shortcuts::Key,3> captureKeys{{{MOD_CONTROL|MOD_SHIFT,'S'},{MOD_CONTROL|MOD_SHIFT,'R'},{MOD_CONTROL|MOD_SHIFT,'P'}}};
+    bool stageShortcutEnabled=true;
+    bool avvio = false;           // FluidWin si apre all'accesso a Windows (sta nel registro di Windows, vedi avvioAttivo)
+    bool gelatina = true;         // finestre "di gelatina" quando si trascinano
+    bool genio = true;            // riduzione e ripristino animati (con il genio o con la caduta, vedi riduzione)
+    int riduzione = 0;            // 0 genio (la finestra si deforma), 1 caduta nel dock (riquadro che cade dietro le icone)
+    int angoli = 0;               // angoli di dock, notch, pannelli e finestre di FluidWin: 0 arrotondati, 1 poco, 2 squadrati (raggio.h)
+    bool chiusura = true;         // finestre che si rimpiccioliscono e svaniscono quando si chiudono
+    bool apertura = true;         // finestre aperte fuori dal dock (Start, ricerca...) che crescono dal centro
+    bool onda = true;             // onda di luce multicolore sui bordi dello schermo quando si apre la ricerca
+    bool volume = true;           // indicatore del volume di FluidWin al posto di quello di Windows
+    bool angolo = true;           // panoramica col mouse nell'angolo in alto a sinistra
+    bool tastoWin = true;         // il tasto Win da solo apre il launcher delle app (al posto dello Start)
+    bool winTab = true;           // Alt+Tab apre la panoramica di FluidWin (fino alla 1.2.0 era Win+Tab: il nome e' rimasto)
+    bool winS = true;             // Win+Tab apre la ricerca di FluidWin (il nome nel registro e' rimasto WinS)
+    bool banner = false;          // banner delle notifiche di FluidWin (spegne quelli di Windows, app per app)
+    bool menuDestro = true;       // menu del tasto destro di FluidWin su desktop ed Esplora file (destro.h)
+    bool notchEnabled = true;    // True lifetime switch; notch below selects always/activity mode.
+    bool notch = true;            // il notch in alto al centro sempre visibile (spento: a scomparsa, scende solo per volume, notifiche e avvisi; musica e timer nel dock)
+    bool oraDock = false;         // ora e data in fondo al dock, dopo il centro di controllo
+    int dockLato = 0;             // bordo del dock: 0 in basso, 1 in alto, 2 a sinistra, 3 a destra (1.3.0, Fase 3; il notch va in basso col dock in alto)
+    bool dockAuto = true;         // dock a scomparsa sotto le finestre ingrandite o che lo coprono
+    int dockOpacita = 100;        // opacita' del fondo del dock, in percento (OPACITA_MIN..100)
+    int dockIcone = 42;           // lato delle icone del dock a riposo, px a 100% (ICONE_MIN..ICONE_MAX); l'altezza segue
+    int dockDistanza = 6;         // distanza fra le icone del dock, px a 100% (DISTANZA_MIN..DISTANZA_MAX)
+    DWORD dockColore = 0;         // colore del fondo del dock: 0 automatico (tema), altrimenti 0x01RRGGBB
+    bool dockSpazio = false;      // le finestre ingrandite si fermano sopra il dock (spazio riservato, come la barra di Windows)
+    int dockDisplayMode=3;
+    std::wstring dockDisplayName;
+    bool dockSchermi = true;      // il dock segue il mouse sul bordo in basso degli altri schermi (spento: resta sul principale)
+    bool dockAnteprime = true;    // anteprime delle finestre col mouse fermo su un'icona del dock (issue #24)
+    bool affianca = true;         // affiancamento di FluidWin al posto dello Snap di Windows (affianca.h)
+    int lingua = 0;               // lingua dell'interfaccia (testi::Lingua, 0..N_LINGUE-1)
+    std::wstring cursore;         // pacchetto di cursori di FluidWin in uso ("" = quelli di Windows; vedi cursori.h)
+};
+constexpr int OPACITA_MIN = 20, OPACITA_PASSO = 5;
+constexpr int ICONE_MIN = 32, ICONE_MAX = 64, ICONE_PASSO = 2;
+constexpr int DISTANZA_MIN = 2, DISTANZA_MAX = 24, DISTANZA_PASSO = 2;
+constexpr DWORD COLORE_SCELTO = 0x01000000;   // segno di "colore scelto" (senza: automatico)
+
+inline Valori& valori() { static Valori v; return v; }
+
+inline const wchar_t* CHIAVE() {return tlauncher::settingsRegistry();}
+
+inline DWORD leggiDword(const wchar_t* nome, DWORD predefinito) {
+    DWORD v = predefinito, n = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), nome, RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) return predefinito;
+    return v;
+}
+
+inline void scriviDword(const wchar_t* nome, DWORD v) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_DWORD, &v, sizeof(v));
+}
+
+inline std::wstring leggiTesto(const wchar_t* nome) {
+    wchar_t b[256] = L""; DWORD n = sizeof(b);
+    return RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), nome, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
+}
+inline void scriviTesto(const wchar_t* nome, const std::wstring& v) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+}
+
+inline std::wstring clockKey(size_t clock,const wchar_t* field) {
+    return L"DesktopClock"+std::to_wstring(clock+1)+field;
+}
+inline desktopclock::Settings readClock(size_t index) {
+    desktopclock::Settings c;
+    const auto number=[&](const wchar_t* key,DWORD fallback){return leggiDword(clockKey(index,key).c_str(),fallback);};
+    c.enabled=number(L"Enabled",0);
+    c.locked=number(L"Locked",1);
+    c.clickThrough=number(L"ClickThrough",1);
+    c.date=number(L"Date",1);
+    c.seconds=number(L"Seconds",0);
+    c.style=std::clamp(int(number(L"Style",0)),0,1);
+    c.language=std::clamp(int(number(L"Language",0)),0,2);
+    c.scale=std::clamp(int(number(L"Scale",100)),50,200);
+    c.opacity=std::clamp(int(number(L"Opacity",72)),5,100);
+    c.color=number(L"Color",RGB(185,231,245))&0xffffff;
+    c.x=static_cast<int>(number(L"X",DWORD(-1)));
+    c.y=static_cast<int>(number(L"Y",DWORD(-1)));
+    for(size_t i=0;i<c.lineOffsets.size();++i)c.lineOffsets[i]=std::clamp(int(number((L"LineOffset"+std::to_wstring(i)).c_str(),0)),-160,160);
+    for(size_t i=0;i<c.lineOpacity.size();++i)c.lineOpacity[i]=std::clamp(int(number((L"LineOpacity"+std::to_wstring(i)).c_str(),100)),0,100);
+    c.font=leggiTesto(clockKey(index,L"Font").c_str());
+    c.display=leggiTesto(clockKey(index,L"Display").c_str());
+    return c;
+}
+inline void saveClock(size_t index,const desktopclock::Settings& c) {
+    const auto number=[&](const wchar_t* key,DWORD value){scriviDword(clockKey(index,key).c_str(),value);};
+    number(L"Enabled",c.enabled);number(L"Locked",c.locked);number(L"ClickThrough",c.clickThrough);
+    number(L"Date",c.date);number(L"Seconds",c.seconds);number(L"Style",c.style);number(L"Language",c.language);
+    number(L"Scale",c.scale);number(L"Opacity",c.opacity);number(L"Color",c.color);
+    number(L"X",DWORD(c.x));number(L"Y",DWORD(c.y));
+    for(size_t i=0;i<c.lineOffsets.size();++i)number((L"LineOffset"+std::to_wstring(i)).c_str(),DWORD(c.lineOffsets[i]));
+    for(size_t i=0;i<c.lineOpacity.size();++i)number((L"LineOpacity"+std::to_wstring(i)).c_str(),DWORD(c.lineOpacity[i]));
+    scriviTesto(clockKey(index,L"Font").c_str(),c.font);
+    scriviTesto(clockKey(index,L"Display").c_str(),c.display);
+}
+inline const wchar_t* clockText(const wchar_t* vi,const wchar_t* en) {
+    return testi::attuale()==testi::VIETNAMITA?vi:testi::attuale()==testi::CINESE?testi::t(en,en):en;
+}
+
+// Avvio con Windows: il valore "FluidWin" nella chiave Run dell'utente (come le altre app che si aprono all'accesso;
+// niente amministratore). Lo stato vero e' quello di Windows, non una nostra impostazione: l'avvio si puo' spegnere
+// anche da Gestione attivita' > App di avvio, che lo segna in StartupApproved (primo byte dispari = spento)
+inline bool avvioAttivo() {return tdeskstartup::enabled();}
+inline void impostaAvvio(bool si) {
+    if(tlauncher::trial())return;
+    tdeskstartup::configure(si);
+    valori().avvio=tdeskstartup::enabled();
+}
+inline void carica() {
+    Valori& v = valori();
+    v.avvio = avvioAttivo();
+    for(size_t i=0;i<v.clocks.size();++i)v.clocks[i]=readClock(i);
+    v.gelatina = leggiDword(L"Gelatina", 1); v.genio = leggiDword(L"Genio", 1); v.chiusura = leggiDword(L"Chiusura", 1);
+    v.motionPolicy=int(std::min<DWORD>(leggiDword(L"MotionPolicy",0),2));
+    v.fullscreenWave=leggiDword(L"FullscreenSpotlightWave",0)!=0;
+    v.apertura = leggiDword(L"Apertura", 1); v.onda = leggiDword(L"OndaRicerca", 1);
+    v.riduzione = leggiDword(L"Riduzione", 0) == 1 ? 1 : 0;
+    { const DWORD a = leggiDword(L"Angoli", 0); v.angoli = a <= 2 ? (int)a : 0; }
+    v.volume = leggiDword(L"Volume", 1); v.angolo = leggiDword(L"AngoloPanoramica", 1); v.winTab = leggiDword(L"WinTab", 1);
+    v.winS = leggiDword(L"WinS", 1); v.tastoWin = leggiDword(L"TastoWin", 1); v.banner = leggiDword(L"Banner", 0); v.menuDestro = leggiDword(L"MenuDestro", 1);
+    v.notchEnabled = leggiDword(L"NotchEnabled", 1);
+    v.notch = leggiDword(L"Notch", 1); v.oraDock = leggiDword(L"OraDock", 0);
+    v.dockAuto = leggiDword(L"DockAutoNascosto", 1);
+    v.dockVisibility=std::clamp(int(leggiDword(L"DockVisibility",v.dockAuto?1:0)),0,2);
+    v.dockBarLength=std::clamp(int(leggiDword(L"DockBarLength",64)),32,320);
+    v.dockBarThickness=std::clamp(int(leggiDword(L"DockBarThickness",4)),2,32);
+    v.dockBarOpacity=std::clamp(int(leggiDword(L"DockBarOpacity",80)),20,100);
+    v.dockBarOpenDelay=std::clamp(int(leggiDword(L"DockBarOpenDelay",120)),0,1500);
+    v.dockBarCloseDelay=std::clamp(int(leggiDword(L"DockBarCloseDelay",650)),100,3000);
+    v.dockBarInset=std::clamp(int(leggiDword(L"DockBarInset",3)),0,48);
+    v.dockBarAlignment=std::clamp(int(leggiDword(L"DockBarAlignment",1)),0,3);
+    v.dockBarOffset=std::clamp(int(leggiDword(L"DockBarOffset",50)),0,100);
+    v.dockBarRadius=std::clamp(int(leggiDword(L"DockBarRadius",4)),0,16);
+    v.captureFps=leggiDword(L"CaptureFps",30)==60?60:30;
+    v.captureAudio=leggiDword(L"CaptureAudio",1)!=0;v.captureFolder=leggiTesto(L"CaptureFolder");
+    v.startMode=std::clamp(int(leggiDword(L"StartArtworkMode",0)),0,2);
+    v.startScale=std::clamp(int(leggiDword(L"StartArtworkScale",100)),50,100);
+    v.startIcon=leggiTesto(L"StartArtworkPath");
+    v.dockCustomRadius=std::clamp(int(leggiDword(L"DockCustomRadius",12)),0,48);
+    v.dockCornerRadius=std::clamp(int(leggiDword(L"DockCornerRadius",DWORD(-1))),-1,49);
+    v.dockBarFullscreen=leggiDword(L"DockBarFullscreen",0);
+    v.spotlightEnabled=leggiDword(L"SpotlightEnabled",1);v.spotlightAltSpace=leggiDword(L"SpotlightAltSpace",1);
+    v.spotlightShortcut={leggiDword(L"SpotlightHotkeyMods",MOD_ALT),leggiDword(L"SpotlightHotkeyKey",VK_SPACE)};
+    v.stageShortcut={leggiDword(L"StageHotkeyMods",MOD_CONTROL|MOD_ALT|MOD_WIN),leggiDword(L"StageHotkeyKey",'S')};
+    if(!shortcuts::valid(v.spotlightShortcut))v.spotlightShortcut={};
+    if(!shortcuts::valid(v.stageShortcut))v.stageShortcut={MOD_CONTROL|MOD_ALT|MOD_WIN,'S'};
+    for(int i=0;i<3;++i){
+        const auto prefix=L"CaptureHotkey"+std::to_wstring(i);
+        auto& k=v.captureKeys[i];
+        k={leggiDword((prefix+L"Mods").c_str(),k.mods),leggiDword((prefix+L"Key").c_str(),k.key)};
+        if(!shortcuts::valid(k))k={MOD_CONTROL|MOD_SHIFT,UINT(i==0?'S':i==1?'R':'P')};
+    }
+    v.stageShortcutEnabled=leggiDword(L"StageHotkeyEnabled",1)!=0;
+    v.spotlightMode=std::clamp(int(leggiDword(L"SpotlightMode",1)),0,3);
+    v.spotlightAnimation=leggiDword(L"SpotlightAnimation",1)!=0;
+    v.launcherAnimationSpeed=std::clamp(int(leggiDword(L"LauncherAnimationSpeed",70)),25,200);
+    v.spotlightAnimationSpeed=std::clamp(int(leggiDword(L"SpotlightAnimationSpeed",70)),25,200);
+    v.spotlightCompactTint=std::clamp(int(leggiDword(L"SpotlightCompactTint",100)),0,100);
+    v.spotlightFullscreenTint=std::clamp(int(leggiDword(L"SpotlightFullscreenTint",100)),0,100);
+    v.stage.enabled = leggiDword(L"StageEnabled", 0);
+    v.stage.background = std::clamp(int(leggiDword(L"StageBackground", 0)),0,2);
+    v.stage.railOpacity = std::clamp(int(leggiDword(L"StageRailOpacity", 0)),0,100);
+    v.stage.cardOpacity = std::clamp(int(leggiDword(L"StageCardOpacity", 12)),0,100);
+    v.stage.backgroundColor = leggiDword(L"StageBackgroundColor", 0x18202B) & 0xFFFFFFu;
+    v.stage.perspective = leggiDword(L"StagePerspective", 0);
+    v.stage.autoHide = leggiDword(L"StageAutoHide", 0);
+    v.stage.reserve=leggiDword(L"StageReserve",0)!=0;
+    v.stage.reserveWidth=std::clamp(int(leggiDword(L"StageReserveWidth",240)),160,600);
+    v.stage.peek = leggiDword(L"StagePeek", 1);
+    v.stage.peekLive = leggiDword(L"StagePeekLive", 1);
+    v.stage.peekAnimation = leggiDword(L"StagePeekAnimation", 1);
+    v.stage.clickActivate = leggiDword(L"StageClickActivate", 1);
+    v.stage.monitor = std::clamp(int(leggiDword(L"StageMonitor", 0)),0,3);
+    v.stage.right = std::clamp(int(leggiDword(L"StageRight", 0)),0,1);
+    v.stage.height = std::clamp(int(leggiDword(L"StageHeight", 126)),72,240);
+    v.stage.spacing = std::clamp(int(leggiDword(L"StageSpacing", 12)),4,40);
+    v.stage.opacity = std::clamp(int(leggiDword(L"StageOpacity", 95)),30,100);
+    v.stage.peekDelay = std::clamp(int(leggiDword(L"StagePeekDelay", 450)),100,2000);
+    v.stage.peekSize = std::clamp(int(leggiDword(L"StagePeekSize", 640)),240,1200);
+    v.stage.edgeGap = std::clamp(int(leggiDword(L"StageEdgeGap", 12)),0,100);
+    v.stage.display = leggiTesto(L"StageDisplay");
+    { const DWORD l = leggiDword(L"DockLato", 0); v.dockLato = l <= 3 ? (int)l : 0; }
+    v.dockOpacita = std::clamp((int)leggiDword(L"DockOpacita", 100), OPACITA_MIN, 100);
+    v.dockIcone = std::clamp((int)leggiDword(L"DockIcone", 42), ICONE_MIN, ICONE_MAX);
+    v.dockDistanza = std::clamp((int)leggiDword(L"DockDistanza", 6), DISTANZA_MIN, DISTANZA_MAX);
+    v.dockColore = leggiDword(L"DockColore", 0) & (COLORE_SCELTO | 0xFFFFFF);
+    v.dockSpazio = leggiDword(L"DockSpazio", 0);
+    v.dockSchermi = leggiDword(L"DockAltriSchermi", 1);
+    v.dockDisplayMode=std::clamp(int(leggiDword(L"DockDisplayMode",v.dockSchermi?3:0)),0,4);
+    v.dockDisplayName=leggiTesto(L"DockDisplayName");
+    v.dockAnteprime = leggiDword(L"DockAnteprime", 1);
+    v.affianca = leggiDword(L"Affiancamento", 1);
+    { const DWORD l = leggiDword(L"Lingua", (DWORD)testi::predefinita()); v.lingua = l < (DWORD)testi::N_LINGUE ? (int)l : testi::INGLESE; }
+    testi::lingua() = v.lingua;
+    v.cursore = leggiTesto(L"Cursore");
+    if (!cursori::esiste(v.cursore)) v.cursore.clear();   // (pacchetto cancellato a mano dalla cartella)
+    // la capsula dei tasti non c'e' piu' (1.1.1): via i suoi valori rimasti dalle versioni prima
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"Capsula");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"CapsulaMisura");
+}
+
+inline void salva() {
+    const Valori& v = valori();
+    scriviDword(L"DockVisibility",v.dockVisibility);scriviDword(L"DockBarLength",v.dockBarLength);scriviDword(L"DockBarThickness",v.dockBarThickness);
+    scriviDword(L"DockBarInset",v.dockBarInset);scriviDword(L"DockBarAlignment",v.dockBarAlignment);scriviDword(L"DockBarOffset",v.dockBarOffset);
+    scriviDword(L"DockCustomRadius",v.dockCustomRadius);
+    for(int i=0;i<3;++i){const auto p=L"CaptureHotkey"+std::to_wstring(i);
+        scriviDword((p+L"Mods").c_str(),v.captureKeys[i].mods);scriviDword((p+L"Key").c_str(),v.captureKeys[i].key);}
+    scriviDword(L"CaptureFps",v.captureFps);scriviDword(L"CaptureAudio",v.captureAudio);scriviTesto(L"CaptureFolder",v.captureFolder);
+    scriviDword(L"StartArtworkMode",v.startMode);scriviDword(L"StartArtworkScale",v.startScale);scriviTesto(L"StartArtworkPath",v.startIcon);
+    scriviDword(L"DockBarRadius",v.dockBarRadius);scriviDword(L"DockCornerRadius",DWORD(v.dockCornerRadius));
+    scriviDword(L"DockBarOpacity",v.dockBarOpacity);scriviDword(L"DockBarOpenDelay",v.dockBarOpenDelay);scriviDword(L"DockBarCloseDelay",v.dockBarCloseDelay);scriviDword(L"DockBarFullscreen",v.dockBarFullscreen);
+    scriviDword(L"SpotlightHotkeyMods",v.spotlightShortcut.mods);scriviDword(L"SpotlightHotkeyKey",v.spotlightShortcut.key);
+    scriviDword(L"StageHotkeyMods",v.stageShortcut.mods);scriviDword(L"StageHotkeyKey",v.stageShortcut.key);scriviDword(L"StageHotkeyEnabled",v.stageShortcutEnabled);
+    scriviDword(L"SpotlightEnabled",v.spotlightEnabled);scriviDword(L"SpotlightAltSpace",v.spotlightAltSpace);scriviDword(L"SpotlightMode",v.spotlightMode);
+    scriviDword(L"LauncherAnimationSpeed",v.launcherAnimationSpeed);
+    scriviDword(L"SpotlightAnimation",v.spotlightAnimation);scriviDword(L"SpotlightAnimationSpeed",v.spotlightAnimationSpeed);
+    scriviDword(L"SpotlightCompactTint",v.spotlightCompactTint);scriviDword(L"SpotlightFullscreenTint",v.spotlightFullscreenTint);
+    for(size_t i=0;i<v.clocks.size();++i)saveClock(i,v.clocks[i]);
+    scriviDword(L"StageEnabled",v.stage.enabled);
+    scriviDword(L"StageBackground",v.stage.background); scriviDword(L"StageRailOpacity",v.stage.railOpacity);
+    scriviDword(L"StageCardOpacity",v.stage.cardOpacity); scriviDword(L"StageBackgroundColor",v.stage.backgroundColor);
+    scriviDword(L"StagePerspective",v.stage.perspective);
+    scriviDword(L"StageReserve",v.stage.reserve);scriviDword(L"StageReserveWidth",v.stage.reserveWidth);
+    scriviDword(L"StageAutoHide",v.stage.autoHide); scriviDword(L"StagePeek",v.stage.peek);
+    scriviDword(L"StagePeekLive",v.stage.peekLive); scriviDword(L"StagePeekAnimation",v.stage.peekAnimation);
+    scriviDword(L"StageClickActivate",v.stage.clickActivate); scriviDword(L"StageMonitor",v.stage.monitor);
+    scriviDword(L"StageRight",v.stage.right); scriviDword(L"StageHeight",v.stage.height);
+    scriviDword(L"StageSpacing",v.stage.spacing); scriviDword(L"StageOpacity",v.stage.opacity);
+    scriviDword(L"StagePeekDelay",v.stage.peekDelay); scriviDword(L"StagePeekSize",v.stage.peekSize);
+    scriviDword(L"StageEdgeGap",v.stage.edgeGap); scriviTesto(L"StageDisplay",v.stage.display);
+    scriviDword(L"Gelatina", v.gelatina); scriviDword(L"Genio", v.genio); scriviDword(L"Chiusura", v.chiusura);
+    scriviDword(L"MotionPolicy",v.motionPolicy); scriviDword(L"Apertura", v.apertura); scriviDword(L"OndaRicerca", v.onda); scriviDword(L"FullscreenSpotlightWave",v.fullscreenWave); scriviDword(L"Riduzione", (DWORD)v.riduzione); scriviDword(L"Angoli", (DWORD)v.angoli);
+    scriviDword(L"Volume", v.volume); scriviDword(L"AngoloPanoramica", v.angolo); scriviDword(L"WinTab", v.winTab);
+    scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
+    scriviDword(L"NotchEnabled", v.notchEnabled);
+    scriviDword(L"Notch", v.notch); scriviDword(L"OraDock", v.oraDock);
+    scriviDword(L"DockAutoNascosto", v.dockAuto); scriviDword(L"DockLato", (DWORD)v.dockLato); scriviDword(L"DockOpacita", (DWORD)v.dockOpacita);
+    scriviDword(L"DockIcone", (DWORD)v.dockIcone); scriviDword(L"DockColore", v.dockColore);
+    scriviDword(L"DockDistanza", (DWORD)v.dockDistanza);
+    scriviDword(L"DockDisplayMode",v.dockDisplayMode);scriviTesto(L"DockDisplayName",v.dockDisplayName);
+    scriviDword(L"DockSpazio", v.dockSpazio); scriviDword(L"DockAltriSchermi", v.dockSchermi); scriviDword(L"DockAnteprime", v.dockAnteprime); scriviDword(L"Affiancamento", v.affianca);
+    scriviTesto(L"Cursore", v.cursore);
+}
+
+// ---- la finestra ----
+// A sinistra la barra delle sezioni (come le Impostazioni di Windows 11), a destra la sezione scelta: titolo, voci in
+// riquadri arrotondati (nome, spiegazione, interruttore) e righe informative. Il cambio di sezione e' animato.
+class Finestra {
+public:
+    wallpaper::SettingsPage wallpaperPage;
+    std::function<void()> cambiato;   // dopo ogni cambio (gia' salvato)
+    void (*registro)(const char*) = nullptr;
+    std::function<bool()> copiaDiagnostica;   // mette negli appunti la diagnostica (fluidwin.cpp); true se riuscito
+    std::function<void()> esci;               // "Esci da FluidWin": l'uscita normale, che rimette Windows com'era (#16)
+    std::function<void()> tornaAlCentro;      // aperte dal centro di controllo e richiuse nel suo rettangolo: lo riapre
+    std::function<void(bool)> dockSu;         // aperte dal centro di controllo: il dock resta su finche' ci sono
+    std::function<RECT()> iconaCentro;        // icona del centro di controllo nel dock, sullo schermo (clic altrove)
+    std::function<std::vector<std::pair<std::wstring, std::wstring>>()> elencoNascoste;
+    std::function<void(const std::wstring&)> mostraNascosta;
+    std::function<bool(bool,shortcuts::Key,bool)> shortcutChanged;
+    std::function<bool(int,shortcuts::Key)> captureShortcutChanged;
+    bool capturingShortcut()const{return captureListening>=0;}
+    int captureListening=-1;
+    bool captureChord(shortcuts::Key next){
+        if(captureListening<0||!shortcuts::valid(next))return false;
+        const int index=captureListening;captureListening=-1;
+        if(!captureShortcutChanged||!captureShortcutChanged(index,next)){
+            MessageBoxW(v.fin,clockText(L"Phím tắt bị trùng. Giữ nguyên phím cũ.",L"Shortcut conflict. Previous shortcut preserved."),L"TLauncher",MB_OK|MB_ICONINFORMATION);
+        }else{valori().captureKeys[index]=next;salva();}
+        disegna();return true;
+    }
+
+#ifdef TLAUNCHER_NATIVE_CI
+    bool ciReady()const{return aperta&&morph==0;}
+    bool ciPoint(int id,POINT& p)const{for(const auto&z:zone)if(z.id==id){p={LONG((z.r.left+z.r.right)/2),LONG((z.r.top+z.r.bottom)/2)};return true;}return false;}
+    std::wstring ciFontLocale()const{wchar_t name[LOCALE_NAME_MAX_LENGTH]{};return fVoce&&SUCCEEDED(fVoce->GetLocaleName(name,LOCALE_NAME_MAX_LENGTH))?name:L"";}
+    bool ciLocale()const{return fLanguage==testi::attuale()&&!ciFontLocale().empty()&&!_wcsicmp(ciFontLocale().c_str(),testi::locale());}
+#endif
+    // da: rettangolo sullo schermo del vetro del centro di controllo. Le impostazioni non compaiono a parte: il vetro
+    // del centro sale e si allarga fino a diventare la loro finestra, al centro dello schermo (dove sono sempre state),
+    // e alla chiusura ci rientra, e il centro ricompare. Un clic fuori (un'altra app prende il primo piano) le chiude
+    // del tutto: il vetro torna nell'icona del centro, come il pannello. Senza (scorciatoia, menu): compaiono al centro
+    // Da dove crescono: 'da' (il pannello del centro di controllo, vedi sopra); senza, dal punto del mouse ('dalMouse':
+    // menu del dock e dell'icona nell'area di notifica, dove si e' appena cliccato) o dal centro dello schermo (ricerca).
+    // Prima crescevano solo dal centro di controllo: dagli altri menu comparivano e basta (segnalato da chi li apriva dal
+    // menu dell'icona, la via spiegata nel README)
+    void apri(const RECT* da = nullptr, bool dalMouse = false) {
+        if (!v.fin) {
+            if(!v.crea(L"TLauncher.Native.Impostazioni",vetro::procedura<Finestra>,this,true,2,true,false))return;
+            SetWindowLongPtrW(v.fin,GWL_STYLE,GetWindowLongPtrW(v.fin,GWL_STYLE)|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_SYSMENU);
+            SetWindowPos(v.fin,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        if (aperta) {   // gia' aperta: viene davanti (se stava rientrando nel centro, torna a crescere)
+            if (morph < 0) { if (daPunto) fuori = false; giraMorph(1); vetro::battito(v.fin, 1); }
+            SetForegroundWindow(v.fin); return;
+        }
+        v.aggiornaTema();
+        RECT a = vetro::areaPrincipale(true);
+        POINT mouse{}; dalMouse = dalMouse && !da && GetCursorPos(&mouse);
+        if (da || dalMouse) {   // sullo schermo da cui si aprono
+            MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+            const HMONITOR m = da ? MonitorFromRect(da, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST);
+            if (GetMonitorInfoW(m, &mi)) a = mi.rcWork;
+        }
+        v.dpi = vetro::dpiMonitor(MonitorFromPoint({a.left, a.top}, MONITOR_DEFAULTTOPRIMARY));
+        const float d = v.dpi;
+        // misura fissa; su schermi piccoli quanto ci sta (le sezioni sono corte, entrano comunque)
+        const int w=std::max(1,std::min(int(a.right-a.left),int(std::lround(std::clamp(float(leggiDword(L"SettingsWidth",1100)),640.f,4096.f)*d))));
+        const int h=std::max(1,std::min(int(a.bottom-a.top),int(std::lround(std::clamp(float(leggiDword(L"SettingsHeight",780)),350.f,4096.f)*d))));
+        daCentro = da != nullptr; daPunto = !daCentro; morph = 0; mx = 1; rientra = false; fuori = false; fuoriDopo = false;
+        const int x = (a.left + a.right - w) / 2, y = (a.top + a.bottom - h) / 2;   // al centro, come sempre
+        rA = {x, y, x + w, y + h};
+        if(leggiDword(L"SettingsPlacement",0)){
+            const LONG px=LONG(leggiDword(L"SettingsX",DWORD(x))),py=LONG(leggiDword(L"SettingsY",DWORD(y)));
+            RECT desired{px,py,px+w,py+h};
+            RECT overlap{};
+            if(IntersectRect(&overlap,&desired,&a)){
+                rA.left=std::clamp(px,a.left,a.right-w);rA.top=std::clamp(py,a.top,a.bottom-h);
+                rA.right=rA.left+w;rA.bottom=rA.top+h;
+            }
+        }
+        if (daCentro) rDa = *da;
+        else {   // un vetro piccolo (un decimo) attorno al mouse o al centro dello schermo, dentro lo schermo
+            const int pw = std::max(1, w / 10), ph = std::max(1, h / 10);
+            const POINT c = dalMouse ? mouse : POINT{(rA.left + rA.right) / 2, (rA.top + rA.bottom) / 2};
+            const int px = std::clamp((int)c.x - pw / 2, (int)a.left, (int)a.right - pw), py = std::clamp((int)c.y - ph / 2, (int)a.top, (int)a.bottom - ph);
+            rDa = {px, py, px + pw, py + ph};
+        }
+        morph = 1; mx = 0; tM = vetro::ms();
+        v.posiziona(rDa.left, rDa.top, rDa.right - rDa.left, rDa.bottom - rDa.top, HWND_TOP, SWP_SHOWWINDOW);
+        if (daCentro && dockSu) dockSu(true);
+        if (registro) { char b[140]; snprintf(b, 140, "impostazioni: crescono da%s (%ld,%ld-%ld,%ld -> %d,%d %dx%d)", daCentro ? "l centro di controllo" : dalMouse ? "l mouse" : "l centro dello schermo", rDa.left, rDa.top, rDa.right, rDa.bottom, x, y, w, h); registro(b); }
+        // (rifatti se lo schermo ha un'altra scala: prima restavano quelli della prima apertura, S15)
+        if (fTitolo && fDpi != d) for (IDWriteTextFormat** f : {&fTitolo, &fVoce, &fSotto, &fSezione, &fCentro, &fMarchio, &fPiccolo}) if (*f) { (*f)->Release(); *f = nullptr; }
+        if (!fTitolo) {
+            fDpi = d;
+            fTitolo = v.formato(22 * d, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            fVoce = v.formato(13.5f * d, DWRITE_FONT_WEIGHT_MEDIUM);
+            fSotto = v.formato(11.5f * d);
+            fSezione = v.formato(13 * d, DWRITE_FONT_WEIGHT_MEDIUM);
+            fCentro = v.formato(12.5f * d, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+            fMarchio = v.formato(16 * d, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            fPiccolo = v.formato(10.5f * d, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);   // ("Coming soon" della lingua)
+        }
+        valori().avvio = avvioAttivo();   // (puo' essere cambiato da Gestione attivita' mentre FluidWin era aperto)
+        DragAcceptFiles(v.fin, TRUE);
+        rileggiPacchetti();
+        anim.clear();
+        aperta = true; sopra = -1; t0 = vetro::ms(); k = 0; kSez = 1;
+        // (lo sfondo puo' essere cambiato da fuori: si rilegge, e la miniatura del tuo si rifa')
+        sfondoAttuale = -2; sfondoErrore = false; provataMini[0] = false; if (miniSfondi[0]) { miniSfondi[0]->Release(); miniSfondi[0] = nullptr; }
+        if (sfondoInCorso != -2 && vetro::ms() - sfondoDa >= 15000) sfondoInCorso = -2;   // (risposta persa: vedi scegliSfondo)
+        if (daCentro) { t0 -= 1000; k = 1; }   // il vetro c'e' gia' (prende il posto di quello del centro): niente dissolvenza
+        v.alfa(daCentro ? 1 : 0);
+        vetro::battito(v.fin, 1);
+        SetForegroundWindow(v.fin);
+        disegna();
+    }
+
+    // aperte dal centro di controllo: rientrano nel suo rettangolo (poi lo riaprono); altrimenti si nascondono
+    void chiudi() {
+        captureListening=-1;
+        if (aperta && daCentro && tornaAlCentro && v.fin && IsWindowVisible(v.fin)) {
+            if (morph == 0) { GetWindowRect(v.fin, &rA); giraMorph(-1); }   // (spostata trascinandola: rientra da li')
+            else if (morph > 0) giraMorph(-1);
+            if (trascina >= 0) { trascina = -1; ReleaseCapture(); salva(); }
+            vetro::battito(v.fin, 1);
+            return;
+        }
+        // aperte da un menu o dalla ricerca: rientrano nel punto da cui sono cresciute, svanendo (come chiudiFuori)
+        if (aperta && daPunto && v.fin && IsWindowVisible(v.fin)) {
+            fuori = true;
+            if (morph == 0) { GetWindowRect(v.fin, &rA); giraMorph(-1); }
+            else if (morph > 0) giraMorph(-1);
+            if (trascina >= 0) { trascina = -1; ReleaseCapture(); salva(); }
+            vetro::battito(v.fin, 1);
+            return;
+        }
+        nascondi();
+    }
+
+    // clic altrove (un'altra app ha preso il primo piano): si chiudono del tutto. Il vetro rientra rimpicciolendosi
+    // nell'icona del centro di controllo e svanisce (come il pannello quando si chiude), senza riaprire il centro:
+    // riaprendolo gli si ridarebbe il primo piano, togliendolo all'app appena cliccata
+    void chiudiFuori() {
+        if (!aperta || !daCentro || fuori || morph < 0) return;
+        if (morph > 0) { fuoriDopo = true; return; }   // sta ancora crescendo: si chiude appena arrivata (niente salti)
+        fuori = true;
+        const RECT ic = iconaCentro ? iconaCentro() : RECT{};
+        const LONG pw = (rDa.right - rDa.left) / 10, ph = (rDa.bottom - rDa.top) / 10;
+        const LONG cx = IsRectEmpty(&ic) ? (rDa.left + rDa.right) / 2 : std::clamp((ic.left + ic.right) / 2, rDa.left + pw / 2, rDa.right - pw / 2);
+        rDa = {cx - pw / 2, rDa.bottom - ph, cx + pw / 2, rDa.bottom};   // piccolo sopra l'icona, come il pannello che si chiude
+        if (registro) registro("impostazioni: clic fuori, si chiudono");
+        // l'app cliccata passa davanti e copriva tutta la chiusura (ripresa a 60 fps): sopra a tutto finche' svanisce
+        // (finestra nostra; torna normale in nascondi)
+        SetWindowPos(v.fin, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        chiudi();
+    }
+
+    bool messaggio(HWND hw, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
+        if(captureListening>=0&&(m==WM_KEYDOWN||m==WM_SYSKEYDOWN)){
+            r=0;
+            if(w==VK_ESCAPE){captureListening=-1;disegna();return true;}
+            if(w==VK_CONTROL||w==VK_SHIFT||w==VK_MENU||w==VK_LWIN||w==VK_RWIN)return true;
+            shortcuts::Key next{UINT(((GetKeyState(VK_CONTROL)&0x8000)?MOD_CONTROL:0)|
+                ((GetKeyState(VK_MENU)&0x8000)?MOD_ALT:0)|((GetKeyState(VK_SHIFT)&0x8000)?MOD_SHIFT:0)|
+                (((GetKeyState(VK_LWIN)|GetKeyState(VK_RWIN))&0x8000)?MOD_WIN:0)),UINT(w)};
+            if(!shortcuts::valid(next))return true;
+            captureChord(next);return true;
+        }
+        r = 0;
+        switch (m) {
+            case WM_TIMER:
+                if (w == 1 && morph) {   // crescita dal centro di controllo o rientro (vedi apri)
+                    const ULONGLONG ora = vetro::ms();
+                    const double dt = (double)std::min<ULONGLONG>(ora - tM, 50); tM = ora;
+                    mx = std::clamp(mx + morph * dt / (morph > 0 ? DURATA_CRESCE : DURATA_RIENTRA), 0.0, 1.0);
+                    applicaForma();
+                    // rientrata: ricompare il centro di controllo (sopra) e questa sparisce. Si finisce a forma < 1%
+                    // (pochi px dal rettangolo del centro): la coda di x^3 lasciava il vetro vuoto quasi fermo per ~100 ms
+                    if (morph < 0 && (mx <= 0 || forma() < 0.01)) {
+                        if (registro) registro(daPunto ? "impostazioni: rientrate nel punto da cui sono cresciute" : fuori ? "impostazioni: chiuse nell'icona" : "impostazioni: rientrate nel centro di controllo");
+                        if (tornaAlCentro && !fuori) tornaAlCentro();
+                        nascondi();
+                        return true;
+                    }
+                    if (morph > 0 && mx >= 1) { morph = 0; if (fuoriDopo) { fuoriDopo = false; chiudiFuori(); } }
+                }
+                if (w == 1) {
+                    k = std::min(1.0, (vetro::ms() - t0) / 180.0);
+                    v.alfa(fuori && morph < 0 ? std::min(1.0, forma() * 2.2) : vetro::uscita(k));   // (verso l'icona: svanisce)
+                    bool ancora = k < 1 || morph != 0;
+                    if (kSez < 1) { kSez = std::min(1.0, (vetro::ms() - tSez) / 180.0); ancora = true; }
+                    if (copiataAlle && vetro::ms() - copiataAlle > 2500) copiataAlle = 0;   // "Copiata" torna "Copia"
+                    else if (copiataAlle) ancora = true;
+                    for (size_t i = 0; i < voci.size(); i++) {
+                        const double obj = stato(voci[i]) ? 1.0 : 0.0;
+                        if (i < anim.size() && std::abs(anim[i] - obj) > 0.01) { anim[i] += (obj - anim[i]) * 0.3; ancora = true; }
+                        else if (i < anim.size()) anim[i] = obj;
+                    }
+                    disegna();
+                    if (!ancora) vetro::fermaBattito(v.fin, 1);
+                }
+                return true;
+            case WM_NCCALCSIZE:if(w)return true;return false;
+            case WM_GETMINMAXINFO:{
+                MONITORINFO mi{sizeof(mi)};
+                if(!GetMonitorInfoW(MonitorFromWindow(hw,MONITOR_DEFAULTTONEAREST),&mi))return false;
+                auto& sizes=*reinterpret_cast<MINMAXINFO*>(l);
+                const LONG width=mi.rcWork.right-mi.rcWork.left,height=mi.rcWork.bottom-mi.rcWork.top;
+                sizes.ptMinTrackSize={std::min(width,LONG(640*v.dpi)),std::min(height,LONG(350*v.dpi))};
+                sizes.ptMaxPosition={mi.rcWork.left-mi.rcMonitor.left,mi.rcWork.top-mi.rcMonitor.top};
+                sizes.ptMaxSize=sizes.ptMaxTrackSize={width,height};
+                return true;
+            }
+            case WM_SIZE:
+                if(aperta&&!morph&&w!=SIZE_MINIMIZED&&LOWORD(l)&&HIWORD(l)){
+                    v.W=LOWORD(l);v.H=HIWORD(l);
+                    if(v.rt)v.resizeTarget(v.W,v.H);
+                    InvalidateRect(hw,nullptr,FALSE);
+                }
+                return false;
+            case WM_DPICHANGED:{
+                if(!aperta||morph)return false;
+                const float next=HIWORD(w)/96.f;
+                if(next>0){
+                    const float ratio=next/v.dpi;scorriSez*=ratio;sidebarScroll*=ratio;
+                    v.dpi=next;fLanguage=-1;
+                    const RECT& r=*reinterpret_cast<const RECT*>(l);
+                    SetWindowPos(hw,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
+                    InvalidateRect(hw,nullptr,FALSE);
+                }
+                return true;
+            }
+            case WM_EXITSIZEMOVE:savePlacement();return false;
+            case WM_NCLBUTTONDBLCLK:
+                if(w==HTCAPTION&&!morph){ShowWindow(hw,IsZoomed(hw)?SW_RESTORE:SW_MAXIMIZE);return true;}
+                return false;
+            case WM_PAINT: disegna(); return true;
+            // un'altra app prende il primo piano (clic altrove): aperte dal centro di controllo, si chiudono da sole.
+            // (le finestre di FluidWin, come quella dei colori, non contano: l'app resta FluidWin)
+            // Nella sezione Cursore no: per trascinarci un pacchetto si clicca prima il file in Esplora file, e quel clic
+            // le chiudeva (si chiudono con la x o con Esc)
+            case WM_ACTIVATEAPP: if (!w && sezione != S_CURSORE) chiudiFuori(); return false;
+            case WM_ACTIVATE: {   // il centro di controllo riaperto dalla sua icona mentre queste erano aperte: lascia a lui
+                wchar_t c[32] = L"";
+                if (LOWORD(w) == WA_INACTIVE && l && daCentro && morph == 0 && GetClassNameW((HWND)l, c, 32) && !wcscmp(c, L"TLauncher.Native.Pannello")) {
+                    if (registro) registro("impostazioni: riaperto il centro di controllo, si nascondono");
+                    nascondi();
+                }
+                return false;
+            }
+            case WM_MOUSEMOVE: {
+                if (morph) return true;   // mentre cresce o rientra non si tocca niente
+                if(scrollDrag){moveScroll(GET_Y_LPARAM(l));return true;}
+                if (trascina >= 0) { valoreDa(trascina, (float)GET_X_LPARAM(l)); return true; }
+                if (!dentro) { TRACKMOUSEEVENT tm{sizeof(tm), TME_LEAVE, v.fin, 0}; TrackMouseEvent(&tm); dentro = true; }
+                const int s = zonaIn((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l));
+                if (s != sopra) { sopra = s; disegna(); }
+                return true;
+            }
+            case WM_MOUSELEAVE: dentro = false; if (trascina < 0) sopra = -1; disegna(); return true;
+            case WM_LBUTTONDOWN: {   // su un cursore: si trascina (anche fuori dal binario, finche' non si lascia)
+                if (morph) return true;
+                const float x=GET_X_LPARAM(l),y=GET_Y_LPARAM(l);
+                if(beginScroll(x,y))return true;
+                const int z = zonaIn(x,y);
+                if (z >= Z_CURSORE && z < Z_CURSORE + (int)cursori.size()) {
+                    trascina = focusedSlider = z - Z_CURSORE; dragOriginal=cursori[trascina].value(valori()); SetCapture(v.fin); valoreDa(trascina, (float)GET_X_LPARAM(l));
+                }
+                return true;
+            }
+            case WM_LBUTTONUP:
+                if(scrollDrag){scrollDrag=0;ReleaseCapture();return true;}
+                if (trascina >= 0) { trascina = -1; ReleaseCapture(); salva(); disegna(); return true; }
+                if (morph) return true;
+                clic(zonaIn((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l)));
+                return true;
+            case WM_CAPTURECHANGED: scrollDrag=0; if (trascina >= 0) { trascina = -1; salva(); disegna(); } return true;
+            case WM_KILLFOCUS:if(captureListening>=0){captureListening=-1;disegna();}return true;
+            case WM_KEYDOWN:
+                if(w==VK_ESCAPE&&trascina>=0){
+                    cursori[trascina].value(valori())=dragOriginal;
+                    trascina=-1;ReleaseCapture();if(cambiato)cambiato();disegna();return true;
+                }
+                if(w==VK_TAB){
+                    for(size_t step=1;step<=cursori.size();++step){
+                        const int i=(focusedSlider+int(step))%int(cursori.size());
+                        const bool visible=std::any_of(zone.begin(),zone.end(),[&](const Zona& z){return z.id==Z_NUMBER+i;});
+                        if(visible){focusedSlider=i;disegna();return true;}
+                    }
+                }
+                if(focusedSlider>=0&&cursori[focusedSlider].sezione==sezione){
+                    const auto& c=cursori[focusedSlider];
+                    if(w==VK_RETURN){clic(Z_NUMBER+focusedSlider);return true;}
+                    if(w==VK_LEFT||w==VK_RIGHT){
+                        auto& value=c.value(valori());
+                        value=std::clamp(value+(w==VK_LEFT?-c.passo:c.passo),c.min,c.max);
+                        salva();if(cambiato)cambiato();disegna();return true;
+                    }
+                }
+                if(!morph&&(w==VK_PRIOR||w==VK_NEXT||w==VK_HOME||w==VK_END)&&
+                    (sezione!=S_WALLPAPER||GetKeyState(VK_CONTROL)<0)){
+                    setScroll(false,w==VK_HOME?0.f:w==VK_END?massimoSez:scorriSez+(w==VK_PRIOR?-1:1)*std::max(32.f,v.H-100*v.dpi));
+                    return true;
+                }
+                if (sezione == S_WALLPAPER && wallpaperPage.key(w)) { wallpaperFocus(); disegna(); return true; }
+                if (w == VK_ESCAPE) chiudi();
+                else if (w == VK_DOWN || w == VK_UP) vaiASezione((sezione + (w == VK_DOWN ? 1 : SEZIONI - 1)) % SEZIONI);   // frecce: sezioni
+                return true;
+            case WM_CLOSE: chiudi(); return true;
+            case WM_GETOBJECT:
+                if (sezione == S_WALLPAPER && (LONG)l == OBJID_CLIENT) { r=wallpaperPage.accessible(hw,w); return true; }
+                return false;
+            case wallpaper::ACCESS_ACTION:
+                if (sezione == S_WALLPAPER) { wallpaperPage.click((int)w); disegna(); } return true;
+            case wallpaper::ACCESS_ACTION+1:
+                if (sezione == S_WALLPAPER) { wallpaperPage.focusAction((int)w); wallpaperFocus(); disegna(); } return true;
+            case WM_MOUSEWHEEL:   // sezione Cursore: l'elenco dei pacchetti scorre (non ci stanno tutti: R20261114-141207-S7)
+                {POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hw,&pt);
+                if(!morph&&pt.x<BARRA*v.dpi){setScroll(true,sidebarScroll-GET_WHEEL_DELTA_WPARAM(w)*54.f*v.dpi/WHEEL_DELTA);return true;}}
+                if (sezione != S_CURSORE && !morph) {   // le altre: tutta la sezione, una riga (60 px) per scatto
+                    const float prima = scorriSez;
+                    scorriSez = std::min(std::max(scorriSez - GET_WHEEL_DELTA_WPARAM(w) * 60.0f * v.dpi / WHEEL_DELTA, 0.0f), massimoSez);
+                    if (scorriSez != prima) {
+                        disegna();   // (rifa' le zone allo scorrimento nuovo)
+                        POINT pm; GetCursorPos(&pm); ScreenToClient(v.fin, &pm);
+                        const int s = dentro ? zonaIn((float)pm.x, (float)pm.y) : -1;
+                        if (s != sopra) { sopra = s; disegna(); }   // sotto il mouse ora c'e' un'altra riga
+                    }
+                } else if (sezione == S_CURSORE && !morph) {
+                    // (si sommano: ogni WHEEL_DELTA una riga; prima un delta di 60 per volta non scorreva mai, R20261114-142613)
+                    rotella += GET_WHEEL_DELTA_WPARAM(w);
+                    scorriCursori -= rotella / WHEEL_DELTA; rotella %= WHEEL_DELTA;
+                    disegna();
+                }
+                return true;
+            case WM_DROPFILES: {   // pacchetto di cursori trascinato nella finestra (anche fuori dalla sezione: ci si va)
+                HDROP hd = (HDROP)w;
+                wchar_t p[MAX_PATH] = L"";
+                const bool uno = DragQueryFileW(hd, 0, p, MAX_PATH) > 0;
+                DragFinish(hd);
+                if (uno) { vaiASezione(S_CURSORE); installa(p); }
+                return true;
+            }
+            case WM_SFONDO_FATTO: {   // lo sfondo scelto e' stato messo (o no): vedi scegliSfondo
+                if (!consegna::riprendi(hw, m, (const void*)l)) return true;   // (non consegnato da sfondi.h: ignorato)
+                auto* cb = (std::function<void(bool)>*)l;
+                (*cb)(w != 0); delete cb;
+                return true;
+            }
+            case WM_CURSORI_INSTALLATI: {
+                if (!consegna::riprendi(hw, m, (const void*)l)) return true;   // (non consegnato dal lavoro di installazione)
+                cursori::Esito* e = (cursori::Esito*)l;
+                installando = false;
+                if (e->ok) {
+                    statoCursori = testi::t(L"Installato: ", L"Installed: ") + e->nome + L" (" + std::to_wstring(e->quanti) + testi::t(L" cursori)", L" cursors)");
+                    erroreCursori = false;
+                    valori().cursore = e->nome;   // si usa subito
+                    salva();
+                    if (cambiato) cambiato();
+                } else {
+                    const size_t bar = e->errore.find(L'|');
+                    statoCursori = testi::t(L"Non installato: ", L"Not installed: ") + (bar == std::wstring::npos ? e->errore : testi::t(e->errore.substr(0, bar).c_str(), e->errore.substr(bar + 1).c_str()));
+                    erroreCursori = true;
+                }
+                delete e;
+                rileggiPacchetti();
+                vetro::battito(v.fin, 1);
+                disegna();
+                return true;
+            }
+            case WM_NCHITTEST: {   // si trascina dalla fascia in alto (non dalla x) e dalla testata della barra laterale
+                if (morph) return false;
+                POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(v.fin, &p);
+                const float d = v.dpi;
+                if(!IsZoomed(hw)){
+                    const float edge=6*d;
+                    const bool left=p.x<edge,right=p.x>=v.W-edge,top=p.y<edge,bottom=p.y>=v.H-edge;
+                    if(top||bottom||left||right){
+                        r=top?(left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP):bottom?(left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM):left?HTLEFT:HTRIGHT;
+                        return true;
+                    }
+                }
+                if ((p.y < 60 * d && p.x < v.W - 56 * d && zonaIn((float)p.x, (float)p.y) < 0)) { r = HTCAPTION; return true; }
+                return false;
+            }
+        }
+        return false;
+    }
+
+private:
+        static constexpr float BARRA = 240;
+    struct Scroll {D2D1_RECT_F track{}, thumb{};};
+    Scroll scrollbars[2]{};
+    float sidebarScroll=0,sidebarMax=0,scrollGrab=0;
+    int scrollDrag=0;
+    void savePlacement(){
+        if(!aperta||morph||IsZoomed(v.fin)||IsIconic(v.fin))return;
+        RECT r{};if(!GetWindowRect(v.fin,&r))return;
+        scriviDword(L"SettingsX",DWORD(r.left));scriviDword(L"SettingsY",DWORD(r.top));
+        scriviDword(L"SettingsWidth",DWORD(std::lround((r.right-r.left)/v.dpi)));
+        scriviDword(L"SettingsHeight",DWORD(std::lround((r.bottom-r.top)/v.dpi)));
+        scriviDword(L"SettingsPlacement",1);
+    }
+    void setScroll(bool sidebar,float value){
+        auto& offset=sidebar?sidebarScroll:scorriSez;
+        value=std::clamp(value,0.f,sidebar?sidebarMax:massimoSez);
+        if(value!=offset){offset=value;sopra=-1;disegna();}
+    }
+    void moveScroll(float y){
+        const bool sidebar=scrollDrag==1;const auto& s=scrollbars[sidebar?0:1];
+        const float room=(s.track.bottom-s.track.top)-(s.thumb.bottom-s.thumb.top);
+        if(room>0)setScroll(sidebar,(sidebar?sidebarMax:massimoSez)*(y-scrollGrab-s.track.top)/room);
+    }
+    bool beginScroll(float x,float y){
+        for(int i=0;i<2;++i){const auto& s=scrollbars[i];
+            if(x<s.track.left||x>=s.track.right||y<s.track.top||y>=s.track.bottom)continue;
+            scrollGrab=y>=s.thumb.top&&y<s.thumb.bottom?y-s.thumb.top:(s.thumb.bottom-s.thumb.top)/2;
+            scrollDrag=i+1;SetCapture(v.fin);moveScroll(y);return true;
+        }
+        return false;
+    }
+    void drawScroll(int index,float x,float top,float height,float range,float value){
+        const float d=v.dpi;
+        if(range<=0||height<24*d)return;
+        const float size=std::clamp(height*height/(range+height),20*d,height);
+        const float y=top+(height-size)*value/range;
+        auto& s=scrollbars[index];
+        s.track={x-12*d,top,x,top+height};s.thumb={x-8*d,y,x-3*d,y+size};
+        v.pen->SetColor(v.inchiostro(.30f));v.rt->FillRoundedRectangle({s.thumb,2*d,2*d},v.pen);
+    }
+    enum { S_GENERALE, S_DOCK, S_ANIMAZIONI, S_NOTCH, S_TASTIERA, S_CURSORE, S_WALLPAPER, S_STAGE, S_SPOTLIGHT, S_CLOCKS, S_START, S_ABOUT, SEZIONI };
+    // nome e spiegazione in italiano e in inglese, sezione
+    struct Voce { const wchar_t *nome, *name, *spiega, *explain; bool Valori::*campo; int sezione; };
+    const std::vector<Voce> voci = {
+        {L"Nascondi automaticamente", L"Auto-hide",
+         L"Spento: resta su anche sopra le finestre ingrandite", L"Off: it stays up over maximized windows too", &Valori::dockAuto, S_DOCK},
+        {L"Finestre ingrandite sopra il dock", L"Maximized windows above the dock",
+         L"Come la barra di Windows: si fermano sopra. Spento: fino in fondo", L"Like the Windows taskbar: they stop above. Off: full screen", &Valori::dockSpazio, S_DOCK},
+        {L"Anteprime delle finestre", L"Window previews",
+         L"Mouse fermo su un'icona: le sue finestre dal vivo", L"Hover an icon: its windows, live", &Valori::dockAnteprime, S_DOCK},
+        {L"Finestre di gelatina", L"Jelly windows",
+         L"Le finestre si deformano mentre le trascini", L"Windows wobble while you drag them", &Valori::gelatina, S_ANIMAZIONI},
+        {L"Avvia con Windows", L"Start with Windows",
+         L"TLauncher si apre da solo quando accedi", L"TLauncher opens by itself when you sign in", &Valori::avvio, S_GENERALE},
+        {L"Riduzione a icona animata", L"Animated minimize",
+         L"Le finestre entrano nel dock ed escono da lì", L"Windows go into the dock and come back out of it", &Valori::genio, S_ANIMAZIONI},
+        {L"Animazione di apertura", L"Open animation",
+         L"Le finestre aperte da Start o dalla ricerca crescono dal centro", L"Windows opened from Start or search grow from the center", &Valori::apertura, S_ANIMAZIONI},
+        {L"Animazione di chiusura", L"Close animation",
+         L"La finestra si rimpicciolisce e svanisce sul posto", L"The window shrinks and fades away in place", &Valori::chiusura, S_ANIMAZIONI},
+        {L"Affiancamento di TLauncher", L"TLauncher snapping",
+         L"Bordi dello schermo e Win+frecce, al posto dello Snap di Windows", L"Screen edges and Win+arrows, instead of Windows Snap", &Valori::affianca, S_ANIMAZIONI},
+        {L"Onda Spotlight compatto", L"Compact Spotlight light wave",
+         L"Illumina i bordi dello schermo", L"Light up the screen edges", &Valori::onda, S_SPOTLIGHT},
+        {L"Onda Spotlight a schermo intero", L"Fullscreen Spotlight light wave",
+         L"Illumina i bordi dello schermo", L"Light up the screen edges", &Valori::fullscreenWave, S_SPOTLIGHT},
+        {L"Dynamic Notch", L"Dynamic Notch",
+         L"Abilita o disabilita completamente", L"Enable or disable completely", &Valori::notchEnabled, S_NOTCH},
+        {L"Sempre visibile", L"Show always",
+         L"Sempre visibile. Spento: compare solo quando serve", L"Off: show only when active", &Valori::notch, S_NOTCH},
+        {L"Ora e data nel dock", L"Time and date in the dock",
+         L"In fondo al dock, dopo il centro di controllo", L"At the end of the dock, after the control center", &Valori::oraDock, S_NOTCH},
+        {L"Notifiche di TLauncher", L"TLauncher notifications",
+         L"Escono dal notch, con il numero sulle icone del dock", L"They come out of the notch, with badges on the dock", &Valori::banner, S_NOTCH},
+        {L"Volume nel notch", L"Volume in the notch",
+         L"I tasti del volume mostrano il livello nel notch", L"The volume keys show the level in the notch", &Valori::volume, S_NOTCH},
+        {L"Il tasto Win apre le app", L"Win key opens the launcher",
+         L"Al posto del menu Start di Windows", L"Instead of the Windows Start menu", &Valori::tastoWin, S_TASTIERA},
+        {L"Alt+Tab apre la panoramica", L"Alt+Tab opens the overview",
+         L"Tieni Alt e premi Tab per scegliere la finestra, come prima", L"Hold Alt and press Tab to pick a window, as always", &Valori::winTab, S_TASTIERA},
+        {L"Win+Tab apre la ricerca", L"Win+Tab opens search",
+         L"App, file, impostazioni e calcoli (al posto della Visualizzazione attività)", L"Apps, files, settings and math (instead of Task View)", &Valori::winS, S_TASTIERA},
+        {L"Panoramica dall'angolo", L"Overview from the corner",
+         L"Mouse nell'angolo in alto a sinistra", L"Move the mouse to the top-left corner", &Valori::angolo, S_TASTIERA},
+        {L"Menu del tasto destro", L"Right-click menu",
+         L"Su desktop ed Esplora file. Spento o con Maiusc: quello di Windows",
+         L"On the desktop and in File Explorer. Off or with Shift: the Windows one", &Valori::menuDestro, S_TASTIERA},
+    };
+    vetro::Finestra v;
+    IDWriteTextFormat *fTitolo = nullptr, *fVoce = nullptr, *fSotto = nullptr, *fSezione = nullptr, *fCentro = nullptr, *fMarchio = nullptr, *fPiccolo = nullptr;
+    int fLanguage=-1;
+    float fDpi = 0;   // scala con cui sono stati fatti i formati qui sopra
+    bool aperta = false, dentro = false;
+    // crescita dal centro di controllo e rientro (vedi apri): morph 1 cresce, -1 rientra, 0 fermo; mx 0..1 avanzamento
+    // (0 = rettangolo del centro rDa, 1 = impostazioni rA); rientra: curva del rientro (vedi forma)
+    bool daCentro = false, rientra = false, fuori = false, fuoriDopo = false;   // fuori: si chiudono nell'icona (vedi chiudiFuori)
+    bool daPunto = false;   // cresciute da un punto (menu, ricerca): si chiudono rientrandoci (vedi chiudi)
+    int morph = 0;
+    double mx = 1;
+    ULONGLONG tM = 0;
+    RECT rDa{}, rA{};
+    static constexpr double DURATA_CRESCE = 340, DURATA_RIENTRA = 260;   // ms
+    int sopra = -1, sezione = S_GENERALE;
+    ULONGLONG t0 = 0, tSez = 0, copiataAlle = 0;
+    double k = 0, kSez = 1;
+    std::vector<double> anim;
+    // zone: 0..n-1 le voci, 100+i la lingua, 200 chiudi, 300+i le sezioni, 400 diagnostica, 500 opacita' del dock
+    struct Zona { D2D1_RECT_F r; int id; };
+    std::vector<Zona> zone;
+    // cursori (valori con un minimo e un massimo): 500+i. Il dock cambia mentre si trascina; si salva quando si lascia
+    struct Cursore { const wchar_t *nome, *name, *spiega, *explain, *unita; int Valori::*campo; int min, max, passo; int sezione; int initial=0;
+        int clock=-1, slot=-1;
+        int stage::Settings::*stageField=nullptr;
+        int& value(Valori& v) const {
+            if(campo)return v.*campo;
+            if(stageField)return v.stage.*stageField;
+            auto& c=v.clocks[clock];
+            if(slot==0)return c.scale;
+            if(slot==1)return c.opacity;
+            if(slot<8)return c.lineOffsets[slot-2];
+            return c.lineOpacity[slot-8];
+        }
+    };
+    const std::vector<Cursore> cursori = []{
+        std::vector<Cursore> rows{
+        {L"Lunghezza barra",L"Collapsed bar length",L"",L"",L" px",&Valori::dockBarLength,32,320,4,S_DOCK,64},
+        {L"Spessore barra",L"Collapsed bar thickness",L"",L"",L" px",&Valori::dockBarThickness,2,32,1,S_DOCK,4},
+        {L"Opacità barra",L"Collapsed bar opacity",L"",L"",L"%",&Valori::dockBarOpacity,20,100,5,S_DOCK,80},
+        {L"Distanza barra dal bordo",L"Bar edge inset",L"",L"",L" DIP",&Valori::dockBarInset,0,48,1,S_DOCK,3},
+        {L"Offset barra",L"Custom bar offset",L"",L"",L"%",&Valori::dockBarOffset,0,100,1,S_DOCK,50},
+        {L"Raggio barra",L"Bar corner radius",L"",L"",L" DIP",&Valori::dockBarRadius,0,16,1,S_DOCK,4},
+        {L"Raggio Dock",L"Custom Dock radius",L"",L"",L" DIP",&Valori::dockCustomRadius,0,48,1,S_DOCK,12},
+        {L"Attesa apertura",L"Expand delay",L"",L"",L" ms",&Valori::dockBarOpenDelay,0,1500,50,S_DOCK,120},
+        {L"Attesa chiusura",L"Collapse delay",L"",L"",L" ms",&Valori::dockBarCloseDelay,100,3000,100,S_DOCK,650},
+        {L"Dimensione delle icone", L"Icon size", L"Anche l'altezza del dock segue", L"The dock's height follows",
+         L" px", &Valori::dockIcone, ICONE_MIN, ICONE_MAX, ICONE_PASSO, S_DOCK,42},
+        {L"Distanza fra le icone", L"Space between icons", L"Anche i separatori seguono", L"Separators follow too",
+         L" px", &Valori::dockDistanza, DISTANZA_MIN, DISTANZA_MAX, DISTANZA_PASSO, S_DOCK,6},
+        {L"Opacità", L"Opacity", L"Il vetro del dock; le icone restano piene", L"The dock's glass; icons stay solid",
+         L"%", &Valori::dockOpacita, OPACITA_MIN, 100, OPACITA_PASSO, S_DOCK,100},
+        {L"Velocità Spotlight",L"Spotlight speed",L"",L"",L"%",&Valori::spotlightAnimationSpeed,25,200,1,S_SPOTLIGHT,70},
+        {L"Velocità Start",L"Start Menu speed",L"",L"",L"%",&Valori::launcherAnimationSpeed,25,200,1,S_START,70},
+        {L"Opacità compatto",L"Compact background opacity",L"",L"",L"%",&Valori::spotlightCompactTint,0,100,1,S_SPOTLIGHT,100},
+        {L"Opacità schermo intero",L"Fullscreen background opacity",L"",L"",L"%",&Valori::spotlightFullscreenTint,0,100,1,S_SPOTLIGHT,100},
+        {L"Dimensione pulsante Start",L"Start button size",L"",L"",L"%",&Valori::startScale,50,100,1,S_DOCK,100},
+        {L"Altezza delle carte",L"Card height",L"",L"",L" px",nullptr,72,240,1,S_STAGE,stage::Settings{}.height,-1,-1,&stage::Settings::height},
+        {L"Spaziatura",L"Spacing",L"",L"",L" px",nullptr,4,40,1,S_STAGE,stage::Settings{}.spacing,-1,-1,&stage::Settings::spacing},
+        {L"Opacità",L"Opacity",L"",L"",L"%",nullptr,30,100,1,S_STAGE,stage::Settings{}.opacity,-1,-1,&stage::Settings::opacity},
+        {L"Distanza dal bordo",L"Edge gap",L"",L"",L" DIP",nullptr,0,100,1,S_STAGE,stage::Settings{}.edgeGap,-1,-1,&stage::Settings::edgeGap},
+        {L"Larghezza riservata",L"Reserved width",L"",L"",L" DIP",nullptr,160,600,1,S_STAGE,stage::Settings{}.reserveWidth,-1,-1,&stage::Settings::reserveWidth},
+        {L"Opacità sfondo barra",L"Rail background opacity",L"",L"",L"%",nullptr,0,100,1,S_STAGE,stage::Settings{}.railOpacity,-1,-1,&stage::Settings::railOpacity},
+        {L"Opacità sfondo carta",L"Card background opacity",L"",L"",L"%",nullptr,0,100,1,S_STAGE,stage::Settings{}.cardOpacity,-1,-1,&stage::Settings::cardOpacity},
+        {L"Attesa anteprima",L"Preview delay",L"",L"",L" ms",nullptr,100,2000,10,S_STAGE,stage::Settings{}.peekDelay,-1,-1,&stage::Settings::peekDelay},
+        {L"Dimensione anteprima",L"Preview size",L"",L"",L" px",nullptr,240,1200,1,S_STAGE,stage::Settings{}.peekSize,-1,-1,&stage::Settings::peekSize},
+        };
+        for(int clock=0;clock<2;++clock){
+            const wchar_t* offsets[]={L"Time X",L"Time Y",L"Weekday X",L"Weekday Y",L"Date X",L"Date Y"};
+            const wchar_t* opacity[]={L"Time opacity",L"Weekday opacity",L"Date opacity"};
+            rows.push_back({L"Scala",L"Scale",L"",L"",L"%",nullptr,50,200,1,S_CLOCKS,100,clock,0});
+            rows.push_back({L"Opacità",L"Opacity",L"",L"",L"%",nullptr,5,100,1,S_CLOCKS,72,clock,1});
+            for(int line=0;line<3;++line){
+                for(int axis=0;axis<2;++axis){
+                    const int at=line*2+axis;
+                    rows.push_back({offsets[at],offsets[at],L"",L"",L" DIP",nullptr,-160,160,1,S_CLOCKS,0,clock,at+2});
+                }
+                rows.push_back({opacity[line],opacity[line],L"",L"",L"%",nullptr,0,100,1,S_CLOCKS,100,clock,line+8});
+            }
+        }
+        return rows;
+    }();
+    static constexpr int Z_CURSORE = 500, Z_NUMBER=6600, Z_DEFAULT=6700;
+    int focusedSlider=-1, dragOriginal=0;
+    std::vector<D2D1_RECT_F> binari = std::vector<D2D1_RECT_F>(cursori.size());   // dove si e' disegnato ogni cursore
+    int trascina = -1;                                               // cursore che si sta trascinando
+
+    void valoreDa(int i, float x) {
+        const Cursore& c = cursori[i]; const D2D1_RECT_F& b = binari[i];
+        const float p = std::clamp((x - b.left) / std::max(1.0f, b.right - b.left), 0.0f, 1.0f);
+        const int val = std::clamp((int)std::lround((c.min + p * (c.max - c.min)) / c.passo) * c.passo, c.min, c.max);
+        if (val == c.value(valori())) return;
+        c.value(valori()) = val;
+        if (cambiato) cambiato();
+        disegna();
+    }
+
+    // colore del dock: 600 automatico, 600+k i colori pronti, Z_COLORE_MIO quello scelto con la finestra dei colori
+    static constexpr int Z_COLORE = 600;
+    static constexpr DWORD COLORI[] = {0x2C2C2E, 0xF2F2F7, 0x0A84FF, 0x5E5CE6, 0xBF5AF2, 0xFF375F, 0xFF9F0A, 0x30D158};
+    static constexpr int N_COLORI = sizeof(COLORI) / sizeof(COLORI[0]);
+    static constexpr int Z_COLORE_MIO = Z_COLORE + 1 + N_COLORI;
+    void scegliColore(int id) {
+        DWORD& c = valori().dockColore;
+        if (id == Z_COLORE) c = 0;
+        else if (id < Z_COLORE_MIO) c = COLORE_SCELTO | COLORI[id - Z_COLORE - 1];
+        else {   // la finestra dei colori di Windows
+            static COLORREF propri[16] = {};
+            const DWORD prima = c & 0xFFFFFF;
+            CHOOSECOLORW cc{}; cc.lStructSize = sizeof(cc); cc.hwndOwner = v.fin; cc.lpCustColors = propri;
+            cc.rgbResult = RGB((prima >> 16) & 255, (prima >> 8) & 255, prima & 255);
+            cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (!ChooseColorW(&cc)) return;
+            c = COLORE_SCELTO | ((DWORD)GetRValue(cc.rgbResult) << 16) | ((DWORD)GetGValue(cc.rgbResult) << 8) | GetBValue(cc.rgbResult);
+        }
+    }
+    static D2D1_COLOR_F colore(DWORD rgb, float a = 1) { return D2D1::ColorF(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, a); }
+
+    static bool stato(const Voce& x) { return valori().*(x.campo); }
+
+    // app nascoste dal dock (PR #20): "Mostra tutte", poi una riga per app da Z_MOSTRA_APP in su, senza limite (prima 651..699,
+    // e dalla cinquantesima le righe non c'erano: R20261120-022133-S4)
+    static constexpr int Z_MOSTRA_TUTTE = 650, Z_MOSTRA_APP = 10000;
+    // ---- cursori (sezione Cursore): 700 la zona del pacchetto, 710 quelli di Windows, 720+i i pacchetti, 760+i rimuovi
+    static constexpr UINT WM_CURSORI_INSTALLATI = WM_APP + 50;
+    // ---- sfondi (Generale, Fase 3): Z_SFONDO "Il tuo sfondo", Z_SFONDO + 1 + i gli sfondi di FluidWin (sfondi.h)
+    static constexpr UINT WM_SFONDO_FATTO = WM_APP + 51;
+    static constexpr int Z_SFONDO = 170;
+    ID2D1Bitmap* miniSfondi[sfondi::N + 1] = {};   // [0] il tuo, poi i nostri; fatte per il render target di giroSfondi
+    unsigned giroSfondi = ~0u;
+    int sfondoAttuale = -2;   // -2 da leggere, -1 il tuo (o un altro), 0..N-1 uno di FluidWin
+    int sfondoInCorso = -2;   // quello che si sta mettendo (-2 nessuno)
+    ULONGLONG sfondoDa = 0;   // da quando (vedi scegliSfondo) 
+    unsigned sfondoRichiesta = 0;   // numero dell'ultima scelta (vedi scegliSfondo)
+    bool sfondoErrore = false;
+    bool provataMini[sfondi::N + 1] = {};      // miniatura gia' provata (anche senza riuscirci)
+    bool tuoTinta = false; DWORD coloreTuo = 0;   // il tuo sfondo e' una tinta unita: il suo colore
+    void liberaSfondi() { for (auto*& b : miniSfondi) if (b) { b->Release(); b = nullptr; } for (bool& p : provataMini) p = false; }
+    // sceglie lo sfondo i (-1 il tuo); lo mette un thread (sfondi::scegli), la risposta arriva con WM_SFONDO_FATTO.
+    // Uno alla volta; se la risposta si perde (finestra distrutta, coda piena) dopo 15 s se ne puo' scegliere un altro: i
+    // lavori restano in fila (sfondi::scegli) e conta solo la risposta dell'ultimo
+    // (R20261120-210024-S5)
+    void scegliSfondo(int i) {
+        if (registro) { char b[96]; snprintf(b, 96, "sfondo: scelto %d (attuale %d, in corso %d)", i, sfondoAttuale, sfondoInCorso); registro(b); }
+        if ((sfondoInCorso != -2 && vetro::ms() - sfondoDa < 15000) || i == sfondoAttuale) return;   // (quello che c'e' gia': niente)
+        if (i == -1 && !tuoDisponibile()) return;
+        sfondoInCorso = i; sfondoErrore = false; sfondoDa = vetro::ms();
+        const unsigned n = ++sfondoRichiesta;   // (la risposta di una richiesta superata non cambia lo stato: R20261120-211010-S3)
+        if (!sfondi::scegli(i, v.fin, WM_SFONDO_FATTO, [this, i, n](bool ok) {
+                if (n != sfondoRichiesta) { if (registro) registro("sfondo: risposta di una scelta superata"); return; }
+                sfondoInCorso = -2;
+                if (registro) { char b[64]; snprintf(b, 64, "sfondo: %d %s", i, ok ? "messo" : "NON messo"); registro(b); }
+                if (ok) sfondoAttuale = i; else sfondoErrore = true;
+                if (ok && i >= 0) { provataMini[0] = false; if (miniSfondi[0]) { miniSfondi[0]->Release(); miniSfondi[0] = nullptr; } }   // ("il tuo" ora e' quello ricordato)
+                vetro::battito(v.fin, 1);
+                disegna();
+            })) { sfondoInCorso = -2; sfondoErrore = true; }
+        disegna();
+    }
+    // il "tuo sfondo": quello ricordato, o quello di adesso se non e' di FluidWin. Immagine per la miniatura (vuota:
+    // nessuna) e, se e' una tinta unita, il colore
+    sfondi::Stato statoTuo() const {
+        sfondi::Stato t = sfondi::tuo();
+        if (t.tipo == sfondi::NESSUNO && sfondoAttuale == -1) sfondi::leggi(t);
+        return t;
+    }
+    std::wstring fileTuo() const {
+        const sfondi::Stato t = statoTuo();
+        std::wstring f = t.immagine();
+        // (il file di partenza puo' non esserci piu': Windows ne tiene una copia dello sfondo mostrato)
+        if (f.empty() && t.tipo == sfondi::IMMAGINI && sfondoAttuale == -1) f = sfondi::copiaDiWindows();
+        return f;
+    }
+    bool tuoDisponibile() const { return sfondi::tuo().tipo != sfondi::NESSUNO || sfondoAttuale == -1; }
+    static constexpr int Z_PACCHETTO = 700, Z_WINDOWS = 710, Z_SCEGLI = 720, Z_RIMUOVI = 760, MAX_PACCHETTI = 30;
+    std::vector<cursori::Pacchetto> pacchetti;
+    std::vector<ID2D1Bitmap*> anteprime;   // la freccia di ogni pacchetto, fatta per il render target di giroAnteprime
+    unsigned giroAnteprime = ~0u;
+    bool installando = false, erroreCursori = false;
+    int scorriCursori = 0;   // prima riga mostrata dell'elenco (0 = "Cursori di Windows"): rotella del mouse
+    int rotella = 0;         // scatti piccoli della rotella (touchpad, rotelle ad alta precisione) messi da parte
+    // le altre sezioni scorrono intere quando non ci stanno (Dock: 4 interruttori, 3 cursori e il colore; con
+    // l'interruttore delle anteprime l'ultima riga usciva dalla finestra). Pixel scrollati e quanti se ne possono
+    // scrollare, misurati all'ultimo disegno della sezione
+    float scorriSez = 0, massimoSez = 0;
+    std::wstring statoCursori;
+
+    void liberaAnteprime() { for (auto* b : anteprime) if (b) b->Release(); anteprime.clear(); }
+    // (oltre il limite resta comunque quello in uso: prima un pacchetto installato per ultimo in ordine alfabetico era
+    // attivo ma non compariva, e non si poteva togliere, R20261121-002419-S16)
+    void rileggiPacchetti() {
+        pacchetti = cursori::elenco();
+        if ((int)pacchetti.size() > MAX_PACCHETTI) {
+            const auto it = std::find_if(pacchetti.begin(), pacchetti.end(), [](const cursori::Pacchetto& p) { return p.nome == valori().cursore; });
+            const bool fuori = it != pacchetti.end() && it - pacchetti.begin() >= MAX_PACCHETTI;
+            cursori::Pacchetto attivo; if (fuori) attivo = *it;
+            pacchetti.resize(MAX_PACCHETTI);
+            if (fuori) pacchetti.back() = std::move(attivo);
+        }
+        liberaAnteprime();
+    }
+
+    // la freccia del pacchetto come bitmap (pixel premoltiplicati); nullptr se non si legge
+    ID2D1Bitmap* anteprima(const std::wstring& file, int lato) {
+        if (file.empty() || !v.rt) return nullptr;
+        HCURSOR c = (HCURSOR)LoadImageW(nullptr, file.c_str(), IMAGE_CURSOR, lato, lato, LR_LOADFROMFILE);
+        if (!c) c = LoadCursorFromFileW(file.c_str());
+        if (!c) return nullptr;
+        ICONINFO ii{}; ID2D1Bitmap* out = nullptr;
+        if (GetIconInfo(c, &ii) && ii.hbmColor) {
+            BITMAP bm{}; GetObject(ii.hbmColor, sizeof(bm), &bm);
+            const int w = bm.bmWidth, h = bm.bmHeight;
+            if (w > 0 && h > 0 && w <= 256 && h <= 256) {
+                std::vector<UINT> px((size_t)w * h);
+                BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+                HDC scr = GetDC(nullptr); GetDIBits(scr, ii.hbmColor, 0, h, px.data(), &bi, DIB_RGB_COLORS); ReleaseDC(nullptr, scr);
+                // solo la parte disegnata (i cursori stanno in un angolo di un quadrato molto piu' grande: misurato su
+                // OutLier, la freccia occupa 15 x 15 px di 32 x 32)
+                int x0 = w, y0 = h, x1 = -1, y1 = -1;
+                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(size_t)y * w + x] >> 24) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y); }
+                if (x1 >= x0 && y1 >= y0) {
+                    const int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+                    std::vector<UINT> taglio((size_t)cw * ch);
+                    for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+                        const UINT p = px[(size_t)(y0 + y) * w + x0 + x], a = p >> 24;   // Direct2D vuole i colori premoltiplicati
+                        taglio[(size_t)y * cw + x] = (a << 24) | ((((p >> 16) & 255) * a / 255) << 16) | ((((p >> 8) & 255) * a / 255) << 8) | ((p & 255) * a / 255);
+                    }
+                    v.rt->CreateBitmap(D2D1::SizeU(cw, ch), taglio.data(), cw * 4,
+                                       D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &out);
+                }
+            }
+        }
+        if (ii.hbmColor) DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        DestroyCursor(c);
+        return out;
+    }
+
+    // installazione in un thread (tar puo' metterci qualche secondo); la risposta torna con WM_CURSORI_INSTALLATI
+    void installa(const std::wstring& file) {
+        if (installando) return;
+        installando = true; erroreCursori = false;
+        statoCursori = testi::t(L"Installazione di ", L"Installing ") + cursori::nomeFile(file) + L"…";
+        struct Lavoro { std::wstring file; HWND fin; };
+        Lavoro* l = new Lavoro{file, v.fin};
+        if (!pool::lancia([](LPVOID p) -> DWORD {
+                Lavoro* l = (Lavoro*)p;
+                cursori::Esito* e = new cursori::Esito(cursori::installa(l->file));
+                if (!consegna::posta(l->fin, WM_CURSORI_INSTALLATI, 0, e)) delete e;
+                delete l;
+                return 0;
+            }, l, THREAD_PRIORITY_BELOW_NORMAL, true)) {
+            delete l; installando = false; erroreCursori = true;
+            statoCursori = testi::t(L"Non installato: lavoro non partito", L"Not installed: job did not start");
+        }
+        vetro::battito(v.fin, 1);
+        disegna();
+    }
+
+    // clic sulla zona del pacchetto: lo si sceglie da una finestra (oltre che trascinandolo)
+    void scegliPacchetto() {
+        // (la finestra di scelta ha il suo ciclo dei messaggi: un clic che arriva mentre e' aperta non ne apre una
+        // seconda; misurato: un clic solo ne apriva due, una sopra l'altra)
+        static bool aperta = false;
+        if (aperta) return;
+        aperta = true;
+        if (registro) registro("impostazioni: scelta del pacchetto di cursori");
+        wchar_t p[MAX_PATH] = L"";
+        OPENFILENAMEW of{}; of.lStructSize = sizeof(of); of.hwndOwner = v.fin; of.lpstrFile = p; of.nMaxFile = MAX_PATH;
+        of.lpstrFilter = L"Cursori (.zip, .rar, .7z)\0*.zip;*.rar;*.7z\0\0";
+        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        const bool scelto = GetOpenFileNameW(&of) != FALSE;
+        aperta = false;
+        if (scelto) installa(p);
+    }
+
+    int zonaIn(float x, float y) const {
+        for (const auto& z : zone) if (x >= z.r.left && x < z.r.right && y >= z.r.top && y < z.r.bottom) return z.id;
+        return -1;
+    }
+
+    void vaiASezione(int s) {
+        if (s != S_WALLPAPER) wallpaperPage.close();
+        if (s == sezione) return;
+        sezione = s; kSez = 0; tSez = vetro::ms(); scorriSez = 0; massimoSez = 0;
+        const float top=(84+s*44)*v.dpi,bottom=top+38*v.dpi;
+        if(top-sidebarScroll<78*v.dpi)sidebarScroll=std::max(0.f,top-78*v.dpi);
+        if(bottom-sidebarScroll>v.H)sidebarScroll=std::min(sidebarMax,bottom-v.H);
+        vetro::battito(v.fin, 1);
+        disegna();
+    }
+    void wallpaperFocus() {
+        RECT r=wallpaperPage.focusRect(),client{};GetClientRect(v.fin,&client);float top=72*v.dpi,bottom=client.bottom-16*v.dpi;
+        if(r.top<top)scorriSez=std::max(0.f,scorriSez+r.top-top);else if(r.bottom>bottom)scorriSez=std::min(massimoSez,scorriSez+r.bottom-bottom);
+    }
+
+    void clic(int id) {
+        if((id>=Z_NUMBER&&id<Z_NUMBER+int(cursori.size()))||
+           (id>=Z_DEFAULT&&id<Z_DEFAULT+int(cursori.size()))){
+            const bool reset=id>=Z_DEFAULT;
+            const int i=id-(reset?Z_DEFAULT:Z_NUMBER);
+            const auto& control=cursori[i];focusedSlider=i;
+            auto& current=control.value(valori());
+            int next=control.initial;
+            if(!reset){
+                auto input=std::to_wstring(current);
+                if(!appcatalog::prompt(v.fin,testi::t(control.nome,control.name),input))return;
+                wchar_t* end=nullptr;const long number=std::wcstol(input.c_str(),&end,10);
+                if(end==input.c_str()||*end)return;
+                next=int(std::clamp(number,long(control.min),long(control.max)));
+            }
+            current=next;salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6270&&id<=6275){
+            const int index=(id-6270)%3;
+            if(id<6273){captureListening=index;SetFocus(v.fin);disegna();return;}
+            shortcuts::Key defaults{MOD_CONTROL|MOD_SHIFT,UINT(index==0?'S':index==1?'R':'P')};
+            if(!captureShortcutChanged||!captureShortcutChanged(index,defaults)){
+                MessageBoxW(v.fin,clockText(L"Phím tắt bị trùng. Giữ nguyên phím cũ.",L"Shortcut conflict. Previous shortcut preserved."),L"TLauncher",MB_OK|MB_ICONINFORMATION);return;
+            }
+            valori().captureKeys[index]=defaults;captureListening=-1;salva();disegna();return;
+        }
+        if(id==6306||id==6022||id==6023){
+            auto& settings=valori();const bool stage=id!=6306;
+            auto next=stage?settings.stageShortcut:settings.spotlightShortcut;
+            bool enabled=stage?settings.stageShortcutEnabled:settings.spotlightEnabled&&settings.spotlightAltSpace;
+            if(id==6023)enabled=!enabled;
+            else{
+                auto text=shortcuts::label(next);
+                if(!appcatalog::prompt(v.fin,testi::t(L"Scorciatoia (esempio: Alt+Space)",L"Shortcut (for example Alt+Space)"),text))return;
+                if(!shortcuts::parse(text,next)){
+                    MessageBoxW(v.fin,testi::t(L"Usa Ctrl, Alt, Maiusc o Win con un tasto. F12 è riservato.",L"Use Ctrl, Alt, Shift or Win with a key. F12 is reserved."),L"TLauncher",MB_OK|MB_ICONINFORMATION);return;
+                }
+            }
+            if(!shortcutChanged||!shortcutChanged(stage,next,enabled)){
+                MessageBoxW(v.fin,testi::t(L"Scorciatoia già in uso. La combinazione precedente rimane attiva.",L"Shortcut is already in use. The previous combination remains active."),L"TLauncher",MB_OK|MB_ICONINFORMATION);return;
+            }
+            if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6397&&id<=6399){
+            auto& config=valori();config.motionPolicy=id-6397;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6317&&id<=6320){
+            auto& config=valori();
+            auto& speed=id>=6319?config.launcherAnimationSpeed:config.spotlightAnimationSpeed;
+            if(id==6318||id==6320)speed=70;
+            else{
+                auto value=std::to_wstring(speed);
+                if(!appcatalog::prompt(v.fin,clockText(L"Tốc độ (25–200%, 100% = 1.0x)",L"Speed (25–200%, 100% = 1.0x)"),value))return;
+                wchar_t* end=nullptr;const long number=std::wcstol(value.c_str(),&end,10);
+                if(end==value.c_str()||*end)return;
+                speed=int(std::clamp(number,25L,200L));
+            }
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6313&&id<=6316){
+            auto& s=valori();
+            if(id==6313)s.spotlightAnimation=!s.spotlightAnimation;
+            else if(id==6316){s.spotlightAnimation=true;s.spotlightAnimationSpeed=70;}
+            else s.spotlightAnimationSpeed=std::clamp(s.spotlightAnimationSpeed+(id==6314?-5:5),25,200);
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6307&&id<=6312){
+            const int action=id-6307;
+            auto& tint=action<3?valori().spotlightCompactTint:valori().spotlightFullscreenTint;
+            tint=action%3==2?100:std::clamp(tint+(action%3?5:-5),0,100);
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6472&&id<6490){
+            const int index=(id-6472)/9,action=(id-6472)%9;
+            auto& clock=valori().clocks[index];
+            auto& opacity=clock.lineOpacity[action/3];
+            opacity=action%3==2?100:std::clamp(opacity+(action%3?5:-5),0,100);
+            saveClock(index,clock);
+            if(cambiato)cambiato();
+            disegna();
+            return;
+        }
+        if(id>=6440&&id<6472){
+            const int index=(id-6440)/16,action=(id-6440)%16;
+            auto& clock=valori().clocks[index];
+            if(action<12){
+                auto& value=clock.lineOffsets[action/2];
+                value=std::clamp(value+(action%2?2:-2),-160,160);
+            }else if(action<15){
+                clock.lineOffsets[(action-12)*2]=clock.lineOffsets[(action-12)*2+1]=0;
+            }else clock.lineOffsets.fill(0);
+            saveClock(index,clock);
+            if(cambiato)cambiato();
+            disegna();
+            return;
+        }
+        if(id>=6400&&id<6440) {
+            const int index=(id-6400)/20,action=(id-6400)%20;
+            auto& clock=valori().clocks[index];
+            switch(action) {
+                case 0:clock.enabled=!clock.enabled;break;
+                case 1:clock.locked=!clock.locked;break;
+                case 2:clock.clickThrough=!clock.clickThrough;break;
+                case 3:clock.date=!clock.date;break;
+                case 4:clock.seconds=!clock.seconds;break;
+                case 5:clock.style=1-clock.style;break;
+                case 6:{
+                    const auto list=desktopclock::monitors();
+                    auto current=std::find_if(list.begin(),list.end(),[&](const auto& m){return m.name==clock.display;});
+                    if(current==list.end())clock.display=list.empty()?L"":list.front().name;
+                    else if(++current==list.end())clock.display.clear();
+                    else clock.display=current->name;
+                    clock.x=clock.y=-1;
+                    break;
+                }
+                case 7:clock.x=clock.y=-1;break;
+                case 8:{
+                    auto name=clock.font;
+                    if(!appcatalog::prompt(v.fin,clockText(L"Tên font (để trống để dùng font gốc)",L"Font family (blank uses the default)"),name))return;
+                    clock.font=name.substr(0,LF_FACESIZE-1);
+                    break;
+                }
+                case 9:{
+                    static COLORREF custom[16]{};
+                    CHOOSECOLORW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=v.fin;
+                    dialog.rgbResult=clock.color;dialog.lpCustColors=custom;dialog.Flags=CC_FULLOPEN|CC_RGBINIT;
+                    if(!ChooseColorW(&dialog))return;
+                    clock.color=dialog.rgbResult;
+                    break;
+                }
+                case 14:clock.language=(clock.language+1)%3;break;
+                case 10:case 11:clock.scale=std::clamp(clock.scale+(action==10?-5:5),50,200);break;
+                case 12:case 13:clock.opacity=std::clamp(clock.opacity+(action==12?-5:5),5,100);break;
+                default:return;
+            }
+            saveClock(index,clock);
+            if(cambiato)cambiato();
+            disegna();
+            return;
+        }
+        if(id>=6260&&id<=6262){
+            auto& opts=valori();
+            if(id==6260)opts.captureFps=opts.captureFps==30?60:30;
+            if(id==6261)opts.captureAudio=!opts.captureAudio;
+            if(id==6262){
+                auto name=opts.captureFolder;
+                if(!appcatalog::prompt(v.fin,clockText(L"Thư mục lưu ảnh và video (trống: dùng thư mục TEST)",
+                    L"Capture folder (blank uses the TEST folder)"),name))return;
+                std::error_code ec;const std::filesystem::path folder(name);
+                if(!name.empty()&&(!folder.is_absolute()||!std::filesystem::is_directory(folder,ec)||name.find(L'"')!=std::wstring::npos))return;
+                opts.captureFolder=std::move(name);
+            }
+            salva();disegna();return;
+        }
+        if((id>=6250&&id<=6254)||id==6257){
+            auto& opts=valori();
+            if(id==6257)opts.dockDisplayMode=4;
+            else if(id<6254)opts.dockDisplayMode=id-6250;
+            else {
+                std::vector<std::wstring> displays;
+                EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR m,HDC,LPRECT,LPARAM out)->BOOL{
+                    MONITORINFOEXW info{};info.cbSize=sizeof(info);
+                    if(GetMonitorInfoW(m,&info))reinterpret_cast<std::vector<std::wstring>*>(out)->push_back(info.szDevice);
+                    return TRUE;
+                },reinterpret_cast<LPARAM>(&displays));
+                if(displays.empty())return;
+                auto i=std::find(displays.begin(),displays.end(),opts.dockDisplayName);
+                opts.dockDisplayName=i==displays.end()||++i==displays.end()?displays.front():*i;
+                opts.dockDisplayMode=1;
+            }
+            opts.dockSchermi=opts.dockDisplayMode==3;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6240&&id<=6245){
+            auto& opts=valori();
+            if(id==6240||id==6241)opts.startMode=id-6240;
+            else if(id==6242){
+                const auto file=appcatalog::choose(v.fin,true);
+                if(file.empty()||!appicons::customImage(file))return;
+                std::error_code ec;auto dir=std::filesystem::path(tlauncher::profile())/L"assets"/L"start-button";
+                std::filesystem::create_directories(dir,ec);if(ec)return;
+                auto path=dir/(std::to_wstring(GetTickCount64())+std::filesystem::path(file).extension().wstring());
+                if(!std::filesystem::copy_file(file,path,ec)||ec)return;
+                opts.startIcon=path.wstring();opts.startMode=2;
+            }else if(id==6243){opts.startMode=0;opts.startScale=100;opts.startIcon.clear();}
+            else opts.startScale=std::clamp(opts.startScale+(id==6244?-5:5),50,100);
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6200&&id<=6202){valori().dockVisibility=id-6200;valori().dockAuto=id!=6200;salva();if(cambiato)cambiato();disegna();return;}
+        if(id>=6204&&id<=6207){valori().dockBarAlignment=id-6204;salva();if(cambiato)cambiato();disegna();return;}
+        if(id>=6210&&id<=6215){
+            constexpr int radii[]{-1,0,5,10,18,49};
+            valori().dockCornerRadius=radii[id-6210];salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id==6203){valori().dockBarFullscreen=!valori().dockBarFullscreen;salva();if(cambiato)cambiato();disegna();return;}
+        if(id>=6300&&id<=6305){
+            if(id==6300)valori().spotlightEnabled=!valori().spotlightEnabled;
+            else if(id==6301)valori().spotlightAltSpace=!valori().spotlightAltSpace;
+            else valori().spotlightMode=id-6302;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6000&&id<6100) {
+            auto& s=valori().stage;
+            switch(id) {
+                case 6000:s.enabled=!s.enabled;break;
+                case 6001:s.perspective=!s.perspective;break;
+                case 6002:if(s.reserve){s.reserve=false;s.autoHide=false;}else if(s.autoHide){s.autoHide=false;s.reserve=true;}else s.autoHide=true;break;
+                case 6030:case 6031:s.reserveWidth=std::clamp(s.reserveWidth+(id==6030?-20:20),160,600);break;
+                case 6003:s.peek=!s.peek;break;
+                case 6004:s.peekLive=!s.peekLive;break;
+                case 6005:s.peekAnimation=!s.peekAnimation;break;
+                case 6006:s.clickActivate=!s.clickActivate;break;
+                case 6007:s.right=!s.right;break;
+                case 6008:s.monitor=(s.monitor+1)%4;break;
+                case 6009:{std::vector<std::wstring> displays;
+                    EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR m,HDC,LPRECT,LPARAM data)->BOOL{MONITORINFOEXW mi{};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(m,&mi))reinterpret_cast<std::vector<std::wstring>*>(data)->push_back(mi.szDevice);return TRUE;},reinterpret_cast<LPARAM>(&displays));
+                    if(!displays.empty()){auto i=std::find(displays.begin(),displays.end(),s.display);s.display=i==displays.end()||++i==displays.end()?displays.front():*i;s.monitor=3;}break;}
+                case 6010:s.height=std::max(72,s.height-12);break;
+                case 6011:s.height=std::min(240,s.height+12);break;
+                case 6012:s.spacing=std::max(4,s.spacing-4);break;
+                case 6013:s.spacing=std::min(40,s.spacing+4);break;
+                case 6014:s.opacity=std::max(30,s.opacity-5);break;
+                case 6015:s.opacity=std::min(100,s.opacity+5);break;
+                case 6016:s.peekDelay=std::max(100,s.peekDelay-100);break;
+                case 6017:s.peekDelay=std::min(2000,s.peekDelay+100);break;
+                case 6018:s.peekSize=std::max(240,s.peekSize-80);break;
+                case 6019:s.peekSize=std::min(1200,s.peekSize+80);break;
+                case 6020:s.edgeGap=std::max(0,s.edgeGap-4);break;
+                case 6021:s.edgeGap=std::min(100,s.edgeGap+4);break;
+                case 6024:s.background=(s.background+1)%3;if(s.background&&s.railOpacity==0)s.railOpacity=45;break;
+                case 6025:case 6026:s.railOpacity=std::clamp(s.railOpacity+(id==6025?-5:5),0,100);break;
+                case 6027:case 6028:s.cardOpacity=std::clamp(s.cardOpacity+(id==6027?-5:5),0,100);break;
+                case 6029:{
+                    static COLORREF custom[16]{};
+                    CHOOSECOLORW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=v.fin;
+                    dialog.rgbResult=s.backgroundColor;dialog.lpCustColors=custom;dialog.Flags=CC_FULLOPEN|CC_RGBINIT;
+                    if(!ChooseColorW(&dialog))return;
+                    s.backgroundColor=dialog.rgbResult;s.background=2;if(s.railOpacity==0)s.railOpacity=45;break;
+                }
+            }
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if (id < 0) return;
+        if (id >= 5000 && wallpaperPage.click(id)) { disegna(); return; }
+        if (id == 200) { chiudi(); return; }
+        if (id >= Z_CURSORE && id < Z_COLORE) return;   // (i cursori si usano trascinando: WM_LBUTTONDOWN)
+        if (id >= Z_COLORE && id <= Z_COLORE_MIO) {
+            scegliColore(id);
+            salva();
+            if (cambiato) cambiato();
+            disegna();
+            return;
+        }
+        if (id == Z_MOSTRA_TUTTE) {
+            if (mostraNascosta) mostraNascosta(L"");
+            vetro::battito(v.fin, 1);
+            disegna();
+            return;
+        }
+        if (id >= Z_MOSTRA_APP) {
+            const auto nasc = elencoNascoste ? elencoNascoste() : std::vector<std::pair<std::wstring, std::wstring>>{};
+            const size_t k = (size_t)(id - Z_MOSTRA_APP);
+            if (k < nasc.size() && mostraNascosta) mostraNascosta(nasc[k].first);
+            vetro::battito(v.fin, 1);
+            disegna();
+            return;
+        }
+        if (id == Z_PACCHETTO) { if (!installando) scegliPacchetto(); return; }
+        if (id >= Z_WINDOWS && id < Z_RIMUOVI + MAX_PACCHETTI) {
+            if (id == Z_WINDOWS) valori().cursore.clear();
+            else if (id < Z_RIMUOVI) { const int i = id - Z_SCEGLI; if (i >= 0 && i < (int)pacchetti.size()) valori().cursore = pacchetti[i].nome; }
+            else {
+                const int i = id - Z_RIMUOVI;
+                if (i >= 0 && i < (int)pacchetti.size()) {
+                    const std::wstring n = pacchetti[i].nome;
+                    if (valori().cursore == n) { valori().cursore.clear(); salva(); if (cambiato) cambiato(); }   // prima via dallo schermo
+                    cursori::rimuovi(n);
+                    statoCursori = testi::t(L"Rimosso: ", L"Removed: ") + n; erroreCursori = false;
+                    rileggiPacchetti();
+                }
+            }
+            salva();
+            if (cambiato) cambiato();
+            vetro::battito(v.fin, 1);
+            disegna();
+            return;
+        }
+        if (id >= Z_SFONDO && id <= Z_SFONDO + sfondi::N) { scegliSfondo(id - Z_SFONDO - 1); return; }   // sfondo (Fase 3)
+        if (id == 401) { if (esci) esci(); return; }   // "Esci da FluidWin" (#16)
+        if (id == 400) {   // diagnostica negli appunti
+            if (copiaDiagnostica && copiaDiagnostica()) { copiataAlle = vetro::ms(); vetro::battito(v.fin, 1); }
+            disegna();
+            return;
+        }
+        if (id >= 300 && id < 300 + SEZIONI) { vaiASezione(id - 300); return; }
+        if (id == 120 || id == 121) valori().riduzione = id - 120;   // stile della riduzione a icona (1.3.0)
+        else if (id >= 130 && id <= 132) valori().angoli = id - 130;   // angoli (1.3.0, Fase 3)
+        else if (id >= 140 && id <= 143) valori().dockLato = id - 140;   // posizione del dock (1.3.0, Fase 3)
+        else if (id >= 100 && id < 100 + testi::N_LINGUE) { valori().lingua = id - 100; testi::lingua() = valori().lingua; }
+        else if (id < (int)voci.size()) {
+            bool& b = valori().*(voci[id].campo); b = !b;
+            if (voci[id].campo == &Valori::avvio) impostaAvvio(b);   // (sta nel registro di Windows, non in salva)
+        }
+        salva();
+        if (cambiato) cambiato();
+        vetro::battito(v.fin, 1);
+        disegna();
+    }
+
+    // versione di FluidWin, dalle risorse dell'eseguibile
+    static std::wstring versione() {
+        wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH);
+        DWORD h = 0, n = GetFileVersionInfoSizeW(p, &h);
+        std::wstring r;
+        if (n) {
+            std::vector<BYTE> b(n);
+            VS_FIXEDFILEINFO* f = nullptr; UINT lf = 0;
+            if (GetFileVersionInfoW(p, 0, n, b.data()) && VerQueryValueW(b.data(), L"\\", (void**)&f, &lf) && f) {
+                wchar_t s[32]; swprintf(s, 32, L"%u.%u.%u", HIWORD(f->dwFileVersionMS), LOWORD(f->dwFileVersionMS), HIWORD(f->dwFileVersionLS));
+                r = s;
+            }
+        }
+        return r;
+    }
+
+    static const wchar_t* nomeSezione(int s) {
+        switch (s) {
+            case S_GENERALE: return testi::t(L"Generale", L"General");
+            case S_DOCK: return testi::t(L"Dock", L"Dock");
+            case S_ANIMAZIONI: return testi::t(L"Animazioni", L"Animations");
+            case S_NOTCH: return testi::t(L"Notch e notifiche", L"Dynamic Notch");
+            case S_TASTIERA: return testi::t(L"Tastiera e mouse", L"Keyboard and mouse");
+            case S_CURSORE: return testi::t(L"Cursore", L"Cursor");
+            case S_WALLPAPER: return testi::t(L"Live Wallpaper",L"Live Wallpaper");
+            case S_STAGE: return L"Stage Manager";
+            case S_SPOTLIGHT: return L"Spotlight";
+            case S_START: return L"Start Menu";
+            case S_ABOUT: return testi::attuale()==testi::CINESE?L"关于 TDesk":clockText(L"Giới thiệu TDesk",L"About TDesk");
+            case S_CLOCKS: return clockText(L"Đồng hồ desktop",L"Desktop clocks");
+        }
+        return L"";
+    }
+
+    // icone della barra laterale, a linee
+    void iconaSezione(int s, float cx, float cy, D2D1_COLOR_F c) {
+        const float d = v.dpi, sp = 1.6f * d;
+        v.pen->SetColor(c);
+        auto l = [&](float x1, float y1, float x2, float y2) { v.rt->DrawLine({cx + x1 * d, cy + y1 * d}, {cx + x2 * d, cy + y2 * d}, v.pen, sp); };
+        switch (s) {
+            case S_GENERALE:   // ingranaggio semplice: cerchio con i denti
+                v.rt->DrawEllipse({{cx, cy}, 4.5f * d, 4.5f * d}, v.pen, sp);
+                for (int i = 0; i < 8; i++) { const float a = i * 3.14159265f / 4; l(6 * std::cos(a), 6 * std::sin(a), 8.5f * std::cos(a), 8.5f * std::sin(a)); }
+                break;
+            case S_DOCK:       // il dock: barra arrotondata in basso con tre icone
+                v.rt->DrawRoundedRectangle({{cx - 9 * d, cy + 1 * d, cx + 9 * d, cy + 7 * d}, 2.5f * d, 2.5f * d}, v.pen, sp);
+                for (int i = 0; i < 3; i++) v.rt->FillRoundedRectangle({{cx + (-6.5f + i * 5) * d, cy + 2.5f * d, cx + (-3.5f + i * 5) * d, cy + 5.5f * d}, 0.8f * d, 0.8f * d}, v.pen);
+                l(-7, -6, 7, -6); break;
+            case S_ANIMAZIONI: // scintilla e una piccola
+                l(-2, -8, -2, 4); l(-8, -2, 4, -2); l(-5.5f, -5.5f, 1.5f, 1.5f); l(1.5f, -5.5f, -5.5f, 1.5f);
+                l(5, 3, 5, 8); l(2.5f, 5.5f, 7.5f, 5.5f); break;
+            case S_NOTCH:      // pillola del notch attaccata al bordo
+                l(-9, -7, 9, -7);
+                v.rt->FillRoundedRectangle({{cx - 6 * d, cy - 7 * d, cx + 6 * d, cy - 2 * d}, 2.5f * d, 2.5f * d}, v.pen);
+                v.rt->DrawRoundedRectangle({{cx - 8 * d, cy + 1 * d, cx + 8 * d, cy + 7 * d}, 2 * d, 2 * d}, v.pen, sp); break;
+            case S_TASTIERA:   // tastiera
+                v.rt->DrawRoundedRectangle({{cx - 9 * d, cy - 5.5f * d, cx + 9 * d, cy + 5.5f * d}, 2 * d, 2 * d}, v.pen, sp);
+                for (int i = 0; i < 4; i++) v.rt->FillEllipse({{cx + (-5.5f + i * 3.7f) * d, cy - 1.5f * d}, 0.9f * d, 0.9f * d}, v.pen);
+                l(-4, 2.5f, 4, 2.5f); break;
+            case S_CURSORE:    // freccia del mouse
+                l(-5, -8, -5, 6); l(-5, 6, -1.5f, 2.5f); l(-1.5f, 2.5f, 1.5f, 8.5f); l(1.5f, 8.5f, 4, 7.3f); l(4, 7.3f, 1.2f, 1.8f);
+                l(1.2f, 1.8f, 6, 1.8f); l(6, 1.8f, -5, -8); break;
+        }
+    }
+
+    void nascondi() {
+        wallpaperPage.close();
+        if (v.fin) { vetro::fermaBattito(v.fin, 1); ShowWindow(v.fin, SW_HIDE); }
+        if (v.fin && fuori) SetWindowPos(v.fin, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (daCentro && dockSu) dockSu(false);   // (dopo tornaAlCentro: col pannello gia' aperto il dock non scende)
+        aperta = false; daCentro = false; daPunto = false; morph = 0; mx = 1; rientra = false; fuori = false; fuoriDopo = false;
+    }
+
+    // forma del vetro 0..1 (0 = rettangolo del centro di controllo, 1 = impostazioni). Tutte e due le direzioni
+    // rallentano all'arrivo: crescendo 1-(1-x)^3, rientrando x^3 (con x che scende)
+    double forma() const { return rientra ? mx * mx * mx : 1 - std::pow(1 - mx, 3); }
+    // cambio di direzione a meta': stessa forma di adesso, curva dell'altra direzione (niente salti)
+    void giraMorph(int dir) {
+        const double e = forma();
+        morph = dir; rientra = dir < 0; tM = vetro::ms();
+        mx = rientra ? std::cbrt(e) : 1 - std::cbrt(1 - e);
+    }
+    void applicaForma() {
+        const double e = forma();
+        auto mix = [e](LONG a, LONG b) { return (int)std::lround(a + (b - a) * e); };
+        const int x = mix(rDa.left, rA.left), y = mix(rDa.top, rA.top);
+        v.posiziona(x, y, std::max(1, mix(rDa.right, rA.right) - x), std::max(1, mix(rDa.bottom, rA.bottom) - y), nullptr, SWP_NOZORDER);
+    }
+
+    void disegna() {
+        if (!aperta || !v.inizia()) return;
+        if(fLanguage!=testi::attuale()){
+            // Settings owns a fixed family/size set; rebuild these seven formats
+            // through Finestra::formato so the new DirectWrite locale is certain.
+            for(auto** f:{&fTitolo,&fVoce,&fSotto,&fSezione,&fCentro,&fMarchio,&fPiccolo}){if(*f){(*f)->Release();*f=nullptr;}}
+            const float d=v.dpi;
+            fTitolo=v.formato(22*d,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            fVoce=v.formato(13.5f*d,DWRITE_FONT_WEIGHT_MEDIUM);
+            fSotto=v.formato(11.5f*d);
+            fSezione=v.formato(13*d,DWRITE_FONT_WEIGHT_MEDIUM);
+            fCentro=v.formato(12.5f*d,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_CENTER);
+            fMarchio=v.formato(16*d,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            fPiccolo=v.formato(10.5f*d,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_TEXT_ALIGNMENT_CENTER);
+            if(fVoce&&fTitolo)fLanguage=testi::attuale();
+        }
+        float W = (float)v.W, H = (float)v.H;
+        // mentre cresce o rientra: il contenuto con le misure finali, rimpicciolito per stare nel vetro, e compare
+        // solo nell'ultima parte della crescita (prima il vetro e' troppo stretto per leggerlo)
+        const bool strato = morph != 0 && rA.right > rA.left && rA.bottom > rA.top;
+        if (strato) {
+            const float fw = (float)(rA.right - rA.left), fh = (float)(rA.bottom - rA.top);
+            const float s = std::min({1.0f, W / fw, H / fh});
+            // rientrando la forma cambia quasi tutta subito (curva x^3): legato a lei il contenuto spariva nei primi
+            // 30 ms e restava il vetro vuoto (ripresa a 60 fps); qui svanisce col tempo, fino a ~1/3 del rientro
+            const float x = (float)(rientra ? std::clamp((mx - 0.35) / 0.5, 0.0, 1.0) : std::clamp((forma() - 0.55) / 0.4, 0.0, 1.0));
+            const float op = x * x * (3 - 2 * x);
+            v.rt->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation((W - fw * s) / 2, (H - fh * s) / 2));
+            v.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                  D2D1::IdentityMatrix(), op), nullptr);
+            W = fw; H = fh;
+        }
+        const float d = v.dpi, B = BARRA * d;
+        const D2D1_COLOR_F ink = v.inchiostro(), tenue = v.inchiostro(0.6f);
+        const D2D1_COLOR_F blu = v.scuro ? D2D1::ColorF(0.40f, 0.68f, 1.0f, 1) : D2D1::ColorF(0.0f, 0.42f, 0.95f, 1);
+        zone.clear();scrollbars[0]={};scrollbars[1]={};
+        if (anim.size() != voci.size()) { anim.clear(); for (const auto& x : voci) anim.push_back(stato(x) ? 1 : 0); }
+        const float rr = std::max(8.0f, raggio::vetro() - 12.0f) * d;
+
+        // ---- barra laterale ----
+        v.pen->SetColor(v.scuro ? D2D1::ColorF(0, 0, 0, 0.18f) : D2D1::ColorF(0, 0, 0, 0.035f));
+        v.rt->FillRectangle({0, 0, B, H}, v.pen);
+        // Compact rendering of the same TDesk mark in the Settings header.
+        const float u=d/4.8f, markX=18*d, markY=20*d;
+        auto markRect=[&](float x,float y,float w,float h){return D2D1::RectF(markX+x*u,markY+y*u,markX+(x+w)*u,markY+(y+h)*u);};
+        v.pen->SetColor(D2D1::ColorF(0x101D30));v.rt->FillRoundedRectangle({markRect(3,3,114,114),27*u,27*u},v.pen);
+        v.pen->SetColor(D2D1::ColorF(0x1C344C));v.rt->FillRoundedRectangle({markRect(23,26,74,68),12*u,12*u},v.pen);
+        v.pen->SetColor(D2D1::ColorF(0x96F3EC));v.rt->DrawRoundedRectangle({markRect(23,26,74,68),12*u,12*u},v.pen,4*u);
+        v.rt->FillRoundedRectangle({markRect(30,35,60,8),4*u,4*u},v.pen);
+        v.rt->FillRoundedRectangle({markRect(56,39,8,34),4*u,4*u},v.pen);
+        for(int i=0;i<5;++i){
+            v.pen->SetColor(D2D1::ColorF(i==2?0x96F3EC:0x71B9E9));
+            v.rt->FillRoundedRectangle({markRect(float(36+i*10),79,8,7),2*u,2*u},v.pen);
+        }
+        v.testo(L"TDesk", fMarchio, {49 * d, 22 * d, B - 12 * d, 44 * d}, ink);
+        const std::wstring ver = versione();
+        v.testo(ver.empty() ? std::wstring(testi::t(L"Impostazioni", L"Settings")) : testi::t(L"Impostazioni · ", L"Settings · ") + ver,
+                fSotto, {24 * d, 44 * d, B - 12 * d, 62 * d}, tenue);
+        const float sideTop=78*d;
+        sidebarMax=std::max(0.f,(84+SEZIONI*44)*d-H);
+        sidebarScroll=std::min(sidebarScroll,sidebarMax);
+        v.rt->PushAxisAlignedClip({0,sideTop,B,H},D2D1_ANTIALIAS_MODE_ALIASED);
+        for (int s = 0; s < SEZIONI; s++) {
+            const D2D1_RECT_F r = {12*d,(84+s*44)*d-sidebarScroll,B-12*d,(84+s*44+38)*d-sidebarScroll};
+            if(r.bottom>sideTop&&r.top<H)zone.push_back({{r.left,std::max(r.top,sideTop),r.right,std::min(r.bottom,H)},300+s});
+            const bool scelta = s == sezione;
+            if (scelta || sopra == 300 + s) {
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, scelta ? 0.10f : 0.05f) : D2D1::ColorF(0, 0, 0, scelta ? 0.06f : 0.035f));
+                v.rt->FillRoundedRectangle({r, 8 * d, 8 * d}, v.pen);
+            }
+            if (scelta) {   // segno blu a sinistra, come in Windows 11
+                v.pen->SetColor(blu);
+                v.rt->FillRoundedRectangle({{r.left + 2 * d, r.top + 11 * d, r.left + 5 * d, r.bottom - 11 * d}, 1.5f * d, 1.5f * d}, v.pen);
+            }
+            iconaSezione(s, r.left + 26 * d, (r.top + r.bottom) / 2, scelta ? blu : ink);
+            v.testo(nomeSezione(s), fSezione, {r.left + 48 * d, r.top, r.right - 6 * d, r.bottom}, ink);
+        }
+
+        v.rt->PopAxisAlignedClip();
+        drawScroll(0,B,sideTop,H-sideTop-4*d,sidebarMax,sidebarScroll);
+
+        // ---- chiudi ----
+        {
+            const D2D1_RECT_F r = {W - 52 * d, 18 * d, W - 20 * d, 50 * d};
+            zone.push_back({r, 200});
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, sopra == 200 ? 0.16f : 0.08f) : D2D1::ColorF(0, 0, 0, sopra == 200 ? 0.10f : 0.05f));
+            v.rt->FillEllipse({{(r.left + r.right) / 2, (r.top + r.bottom) / 2}, 15 * d, 15 * d}, v.pen);
+            v.pen->SetColor(ink);
+            const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+            v.rt->DrawLine({cx - 4.5f * d, cy - 4.5f * d}, {cx + 4.5f * d, cy + 4.5f * d}, v.pen, 1.6f * d);
+            v.rt->DrawLine({cx + 4.5f * d, cy - 4.5f * d}, {cx - 4.5f * d, cy + 4.5f * d}, v.pen, 1.6f * d);
+        }
+
+        // ---- sezione (entra con una piccola scivolata) ----
+        const double e = vetro::uscita(kSez);
+        const float sx = (float)((1 - e) * 14 * d);
+        const D2D1_COLOR_F inkS = {ink.r, ink.g, ink.b, ink.a * (float)e}, tenueS = {tenue.r, tenue.g, tenue.b, tenue.a * (float)e};
+        const float L = B + 28 * d + sx, R = W - 28 * d + sx;
+        v.testo(nomeSezione(sezione), fTitolo, {L, 20 * d, R - 50 * d, 54 * d}, inkS);
+        // le righe scorrono sotto il titolo: ritaglio da qui in giu', e le zone tagliate allo stesso modo (piu' sotto).
+        // (la sezione Cursore ha il suo scorrimento, a righe dell'elenco dei pacchetti)
+        const bool scorre = sezione != S_CURSORE;
+        const float cimaSez = 62 * d, y0 = 72 * d;
+        const size_t zona0 = zone.size();
+        if (scorre) v.rt->PushAxisAlignedClip({B, cimaSez, W, H}, D2D1_ANTIALIAS_MODE_ALIASED);
+        float y = y0 - (scorre ? scorriSez : 0);
+        // app nascoste dal dock (PR #20): il loro elenco in fondo alla sezione Dock
+        const auto nascDock = (sezione == S_DOCK && elencoNascoste) ? elencoNascoste() : std::vector<std::pair<std::wstring, std::wstring>>{};
+        const int nNascVis = (int)nascDock.size();
+        auto aggiungiZona = [&](D2D1_RECT_F r, int id) { zone.push_back({r, id}); };   // (le taglia lo scorrimento, piu' sotto)
+        auto riquadro = [&](const D2D1_RECT_F& r, bool evid) {
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, (evid ? 0.10f : 0.06f) * (float)e) : D2D1::ColorF(1, 1, 1, (evid ? 0.75f : 0.55f) * (float)e));
+            v.rt->FillRoundedRectangle({r, rr, rr}, v.pen);
+        };
+        // riga informativa (senza interruttore); spazio: quanto lasciare libero a destra per un pulsante
+        auto riga = [&](const std::wstring& titolo, const std::wstring& testo, float spazio = 0) {
+            const D2D1_RECT_F r = {L, y, R, y + 54 * d};
+            riquadro(r, false);
+            v.testo(titolo, fVoce, {r.left + 16 * d, r.top + 7 * d, r.right - 16 * d - spazio, r.top + 29 * d}, inkS);
+            v.testo(testo, fSotto, {r.left + 16 * d, r.top + 28 * d, r.right - 16 * d - spazio, r.top + 48 * d}, tenueS);
+            y += 60 * d;
+        };
+        if(sezione==S_ANIMAZIONI){
+            riga(clockText(L"Chính sách chuyển động",L"Motion policy"),
+                motion::enabled()?clockText(L"Hiệu ứng đang bật",L"Motion enabled"):
+                    clockText(L"Hiệu ứng đang tắt",L"Motion disabled"));
+            const wchar_t* options[]={
+                clockText(L"Theo cài đặt Windows",L"Follow Windows settings"),
+                clockText(L"Hiệu ứng riêng của TLauncher",L"Use TLauncher effects"),
+                clockText(L"Tắt hiệu ứng TLauncher",L"Turn off TLauncher effects")};
+            for(int i=0;i<3;++i){
+                const D2D1_RECT_F r{L,y,R,y+44*d};
+                aggiungiZona(r,6397+i);riquadro(r,sopra==6397+i);
+                v.testo(options[i],fVoce,{L+16*d,y,R-74*d,y+44*d},inkS);
+                levetta(R-58*d,y+22*d,valori().motionPolicy==i?1.f:0.f,float(e));
+                y+=50*d;
+            }
+        }
+        if(sezione==S_ABOUT){
+            riga(L"TDesk 1.0.3",L"Your Windows. Your Workspace.");
+            riga(clockText(L"Phát triển và bảo trì",L"Development and maintenance"),L"tuanngbc · github.com/tuanngbc/TLauncher");
+            riga(clockText(L"Dự án nền tảng và đóng góp",L"Upstream and community contributions"),L"FluidWin · Clooudy | Deskland · BLEZZ0102 | Deskland-VN · nhhoang188");
+            riga(clockText(L"Giấy phép",L"Licenses"),L"TDesk: GPL-3.0 · FluidWin: MIT · LICENSE, NOTICE, THIRD_PARTY_NOTICES.md");
+        }
+        for (size_t i = 0; i < voci.size(); i++) {
+            if (voci[i].sezione != sezione) continue;
+            if(voci[i].campo==&Valori::dockAuto)continue;
+            const D2D1_RECT_F r = {L, y, R, y + 54 * d};
+            aggiungiZona(r, (int)i);
+            riquadro(r, sopra == (int)i);
+            v.testo(testi::t(voci[i].nome, voci[i].name), fVoce, {r.left + 16 * d, r.top + 7 * d, r.right - 74 * d, r.top + 29 * d}, inkS);
+            v.testo(testi::t(voci[i].spiega, voci[i].explain), fSotto, {r.left + 16 * d, r.top + 28 * d, r.right - 74 * d, r.top + 48 * d}, tenueS);
+            levetta(r.right - 58 * d, (r.top + r.bottom) / 2, (float)anim[i], (float)e);
+            y += 60 * d;
+        }
+        if (sezione == S_ANIMAZIONI) {
+            // stile della riduzione a icona (1.3.0): il genio, o il riquadro che cade dietro le icone del dock. Con la
+            // riduzione animata spenta la scelta resta, un po' spenta, per quando la si riaccende
+            const D2D1_RECT_F rl = {L, y, R, y + 64 * d};
+            riquadro(rl, false);
+            const float ks = valori().genio ? 1.0f : 0.45f;
+            const D2D1_COLOR_F inkK = {inkS.r, inkS.g, inkS.b, inkS.a * ks};
+            v.testo(testi::t(L"Stile della riduzione", L"Minimize style"), fVoce, {rl.left + 16 * d, rl.top, rl.left + 200 * d, rl.bottom}, inkK);
+            const float x0 = rl.left + 210 * d, larg = rl.right - 16 * d - x0, h = 34 * d, yl = rl.top + 15 * d;
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+            v.rt->FillRoundedRectangle({{x0, yl, x0 + larg, yl + h}, h / 2, h / 2}, v.pen);
+            const wchar_t* nomi[2] = {testi::t(L"Genio", L"Genie"), testi::t(L"Caduta nel dock", L"Drop into the dock")};
+            for (int i = 0; i < 2; i++) {
+                const D2D1_RECT_F r = {x0 + larg * i / 2 + 3 * d, yl + 3 * d, x0 + larg * (i + 1) / 2 - 3 * d, yl + h - 3 * d};
+                zone.push_back({r, 120 + i});
+                if (valori().riduzione == i) {
+                    v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e * ks) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e * ks));
+                    v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                } else if (sopra == 120 + i) {
+                    v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                    v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                }
+                v.testo(nomi[i], fCentro, r, inkK);
+            }
+            y += 70 * d;
+        }
+        if (sezione == S_GENERALE) {
+            // lingua: sette scelte in un'unica tendina di due file da quattro (i nomi restano ciascuno nella sua lingua);
+            // l'ottavo posto dice che altre lingue arriveranno
+            const D2D1_RECT_F rl = {L, y, R, y + 98 * d};
+            riquadro(rl, false);
+            v.testo(testi::t(L"Lingua", L"Language"), fVoce, {rl.left + 16 * d, rl.top, rl.left + 160 * d, rl.bottom}, inkS);
+            const float x0 = rl.left + 170 * d, larg = rl.right - 16 * d - x0, h = 34 * d, y0 = rl.top + 15 * d;
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+            v.rt->FillRoundedRectangle({{x0, y0, x0 + larg, y0 + 2 * h}, h / 2, h / 2}, v.pen);
+            for (int i = 0; i < testi::N_LINGUE; i++) {
+                const int col = i % 4;
+                const int fila = i / 4;
+                const float yl = y0 + (float)fila * h;
+                const D2D1_RECT_F r = {x0 + larg * col / 4 + 3 * d, yl + 3 * d, x0 + larg * (col + 1) / 4 - 3 * d, yl + h - 3 * d};
+                const wchar_t* const nomeL = testi::nome(i);
+                zone.push_back({r, 100 + i});
+                if (valori().lingua == i) {
+                    v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
+                    v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                } else if (sopra == 100 + i) {
+                    v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                    v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                }
+                v.testo(nomeL, fCentro, r, inkS);
+            }
+            y += 104 * d;
+            {   // angoli (1.3.0, Fase 3): dock, notch, pannelli, menu e finestre di FluidWin; tre scelte
+                const D2D1_RECT_F ra = {L, y, R, y + 64 * d};
+                riquadro(ra, false);
+                v.testo(testi::t(L"Angoli", L"Corners"), fVoce, {ra.left + 16 * d, ra.top, ra.left + 160 * d, ra.bottom}, inkS);
+                const float x0 = ra.left + 170 * d, larg = ra.right - 16 * d - x0, h = 34 * d, yl = ra.top + 15 * d;
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+                v.rt->FillRoundedRectangle({{x0, yl, x0 + larg, yl + h}, h / 2, h / 2}, v.pen);
+                const wchar_t* nomi[3] = {testi::t(L"Arrotondati", L"Rounded"), testi::t(L"Poco arrotondati", L"Slightly rounded"), testi::t(L"Squadrati", L"Square")};
+                for (int i = 0; i < 3; i++) {
+                    const D2D1_RECT_F r = {x0 + larg * i / 3 + 3 * d, yl + 3 * d, x0 + larg * (i + 1) / 3 - 3 * d, yl + h - 3 * d};
+                    zone.push_back({r, 130 + i});
+                    if (valori().angoli == i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    } else if (sopra == 130 + i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    }
+                    v.testo(nomi[i], fCentro, r, inkS);
+                }
+                y += 70 * d;
+            }
+            {   // sfondo (1.3.0, Fase 3): il tuo e i tre di FluidWin, in fila; un clic lo mette (sfondi.h)
+                if (sfondoAttuale == -2) sfondoAttuale = sfondi::attualeNostro();
+                if (giroSfondi != v.giroRt) { liberaSfondi(); giroSfondi = v.giroRt; }
+                const int n = sfondi::N + 1;
+                const float gap = 12 * d, x0 = L + 16 * d, larg = (R - L - 32 * d - gap * (n - 1)) / n, alto = std::round(larg * 9 / 16);
+                const D2D1_RECT_F rs = {L, y, R, y + (44 + 30) * d + alto};
+                riquadro(rs, false);
+                v.testo(testi::t(L"Sfondo", L"Wallpaper"), fVoce, {rs.left + 16 * d, rs.top + 8 * d, rs.left + 200 * d, rs.top + 38 * d}, inkS);
+                if (sfondoErrore) v.testo(testi::t(L"Non messo: riprova", L"Not set: try again"), fSotto, {rs.left + 200 * d, rs.top + 8 * d, rs.right - 16 * d, rs.top + 38 * d}, tenueS);
+                const float yc = rs.top + 44 * d, rr = std::max(2.0f, 8 * d * raggio::fattore());
+                const bool haTuo = tuoDisponibile();
+                for (int k = 0; k < n; k++) {
+                    const int i = k - 1;   // -1 il tuo, poi 0..N-1
+                    const D2D1_RECT_F c = {x0 + k * (larg + gap), yc, x0 + k * (larg + gap) + larg, yc + alto};
+                    const bool usabile = i >= 0 || haTuo;
+                    if (usabile) zone.push_back({c, Z_SFONDO + k});
+                    if (!miniSfondi[k] && !provataMini[k] && usabile) {   // (una prova sola per apertura: niente letture a ogni fotogramma)
+                        provataMini[k] = true;
+                        const UINT pw = (UINT)std::lround(larg), ph = (UINT)std::lround(alto);
+                        if (i >= 0) { const void* dati = nullptr; DWORD nb = 0; if (sfondi::risorsa(i, dati, nb)) miniSfondi[k] = sfondi::miniatura(v.rt, dati, nb, L"", pw, ph); }
+                        else {
+                            const sfondi::Stato t = statoTuo();
+                            tuoTinta = t.tipo == sfondi::TINTA; coloreTuo = t.colore;
+                            const std::wstring f = fileTuo(); if (!f.empty()) miniSfondi[k] = sfondi::miniatura(v.rt, nullptr, 0, f, pw, ph);
+                        }
+                    }
+                    const float ea = (float)e * (usabile ? 1.0f : 0.4f);
+                    if (miniSfondi[k]) {
+                        ID2D1BitmapBrush* bb = nullptr;
+                        if (SUCCEEDED(v.rt->CreateBitmapBrush(miniSfondi[k], &bb)) && bb) {
+                            bb->SetTransform(D2D1::Matrix3x2F::Translation(c.left, c.top));
+                            bb->SetOpacity(ea);
+                            v.rt->FillRoundedRectangle({c, rr, rr}, bb);
+                            bb->Release();
+                        }
+                    } else if (i < 0 && tuoTinta) {   // il tuo e' una tinta unita: quel colore
+                        v.pen->SetColor(D2D1::ColorF(GetRValue(coloreTuo) / 255.0f, GetGValue(coloreTuo) / 255.0f, GetBValue(coloreTuo) / 255.0f, ea));
+                        v.rt->FillRoundedRectangle({c, rr, rr}, v.pen);
+                    } else {   // (nessuna immagine: un riquadro vuoto)
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * ea) : D2D1::ColorF(0, 0, 0, 0.06f * ea));
+                        v.rt->FillRoundedRectangle({c, rr, rr}, v.pen);
+                    }
+                    // scelto: anello blu; sotto il mouse: anello chiaro; mentre si mette: anello tratteggiato... qui pieno e tenue
+                    const bool scelto = sfondoAttuale == i, inCorso = sfondoInCorso == i;
+                    if (scelto || inCorso || (sopra == Z_SFONDO + k && usabile)) {
+                        v.pen->SetColor(scelto ? D2D1::ColorF(blu.r, blu.g, blu.b, (float)e) : inCorso ? D2D1::ColorF(blu.r, blu.g, blu.b, 0.45f * (float)e) : tenueS);
+                        const float o = 3 * d;
+                        v.rt->DrawRoundedRectangle({{c.left - o, c.top - o, c.right + o, c.bottom + o}, rr + o, rr + o}, v.pen, 2.0f * d);
+                    }
+                    const wchar_t* nome = i < 0 ? testi::t(L"Il tuo sfondo", L"Your wallpaper") : testi::t(sfondi::ELENCO[i].it, sfondi::ELENCO[i].en);
+                    v.testo(nome, fCentro, {c.left, c.bottom + 4 * d, c.right, c.bottom + 26 * d}, usabile ? inkS : tenueS);
+                }
+                y += rs.bottom - rs.top + 6 * d;
+            }
+            {static const std::wstring commit=[]{
+                std::vector<wchar_t> path(32768);
+                const auto n=GetModuleFileNameW(nullptr,path.data(),DWORD(path.size()));
+                if(!n||n>=path.size())return std::wstring{};
+                std::ifstream build(std::filesystem::path(path.data()).parent_path()/L"BUILD-COMMIT.txt");
+                std::string sha;std::getline(build,sha);if(!sha.empty()&&sha.back()=='\r')sha.pop_back();
+                return std::wstring(sha.begin(),sha.end());
+             }();if(!commit.empty())riga(L"Commit",commit);}
+            // diagnostica: versione, Windows, schermi, scheda video, impostazioni (niente dati personali), per chi
+            // segnala un problema; il pulsante "Copia" a destra
+            {
+                const float yr = y;
+                const std::wstring tb = copiataAlle ? testi::t(L"Copiata", L"Copied") : testi::t(L"Copia", L"Copy");
+                const float lw = v.larghezza(tb, fCentro) + 30 * d;
+                // (il testo si ferma prima del pulsante: prima ci finiva sotto)
+                riga(testi::t(L"Diagnostica", L"Diagnostics"), testi::t(L"Sistema, schermi, scheda video e impostazioni, da incollare in una segnalazione",
+                                                                         L"System, screens, graphics card and settings, to paste into a report"), lw + 12 * d);
+                const D2D1_RECT_F rb = {R - 16 * d - lw, yr + 12 * d, R - 16 * d, yr + 42 * d};
+                zone.push_back({rb, 400});
+                v.pen->SetColor(copiataAlle ? D2D1::ColorF(0.20f, 0.78f, 0.35f, (float)e) : D2D1::ColorF(blu.r, blu.g, blu.b, (sopra == 400 ? 1.0f : 0.88f) * (float)e));
+                v.rt->FillRoundedRectangle({rb, 15 * d, 15 * d}, v.pen);
+                v.testo(tb, fCentro, rb, D2D1::ColorF(1, 1, 1, (float)e));
+            }
+            // uscita (issue #16): con la barra di Windows nascosta l'icona nell'area di notifica non si vede. La
+            // scorciatoia d'emergenza la tiene il guardiano e funziona anche con FluidWin bloccato
+            {
+                const float yr = y;
+                const std::wstring tb = testi::t(L"Esci", L"Quit");
+                const float lw = v.larghezza(tb, fCentro) + 30 * d;
+                riga(testi::t(L"Esci da TLauncher", L"Quit TLauncher"),
+                     testi::t(L"Windows torna com'era. Bloccato? Ctrl+Alt+Maiusc+F12",
+                              L"Windows goes back as it was. Stuck? Ctrl+Alt+Shift+F12"), lw + 12 * d);
+                const D2D1_RECT_F rb = {R - 16 * d - lw, yr + 12 * d, R - 16 * d, yr + 42 * d};
+                zone.push_back({rb, 401});
+                v.pen->SetColor(D2D1::ColorF(0.92f, 0.26f, 0.22f, (sopra == 401 ? 1.0f : 0.88f) * (float)e));
+                v.rt->FillRoundedRectangle({rb, 15 * d, 15 * d}, v.pen);
+                v.testo(tb, fCentro, rb, D2D1::ColorF(1, 1, 1, (float)e));
+            }
+        }
+        // cursori della sezione: nome e spiegazione a sinistra, binario a destra, il valore accanto
+        auto drawSlider=[&](size_t i){
+            const Cursore& c = cursori[i];
+            const int id = Z_CURSORE + (int)i;
+            const D2D1_RECT_F r = {L, y, R, y + 54 * d};
+            riquadro(r, sopra == id || trascina == (int)i);
+            const float x1 = r.right - 112 * d, x0 = std::max(r.left+110*d,x1-160*d), cy = (r.top + r.bottom) / 2;
+            v.testo(testi::t(c.nome, c.name), fVoce, {r.left + 16 * d, r.top + 7 * d, x0 - 16 * d, r.top + 29 * d}, inkS);
+            v.testo(testi::t(c.spiega, c.explain), fSotto, {r.left + 16 * d, r.top + 28 * d, x0 - 16 * d, r.top + 48 * d}, tenueS);
+            binari[i] = {x0, cy - 12 * d, x1, cy + 12 * d};
+            aggiungiZona({x0 - 10 * d, r.top, x1 + 10 * d, r.bottom}, id);
+            const int val = c.value(valori());
+            const float p = (val - c.min) / (float)(c.max - c.min), xm = x0 + (x1 - x0) * p;
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.18f * (float)e) : D2D1::ColorF(0, 0, 0, 0.12f * (float)e));
+            v.rt->FillRoundedRectangle({{x0, cy - 2 * d, x1, cy + 2 * d}, 2 * d, 2 * d}, v.pen);
+            v.pen->SetColor({blu.r, blu.g, blu.b, (float)e});
+            v.rt->FillRoundedRectangle({{x0, cy - 2 * d, xm, cy + 2 * d}, 2 * d, 2 * d}, v.pen);
+            const float rk = (trascina == (int)i ? 10.0f : 9.0f) * d;   // pallino (un po' piu' grande mentre si trascina)
+            v.pen->SetColor(D2D1::ColorF(0, 0, 0, (v.scuro ? 0.35f : 0.18f) * (float)e));
+            v.rt->FillEllipse({{xm, cy + 0.8f * d}, rk + 0.6f * d, rk + 0.6f * d}, v.pen);
+            v.pen->SetColor(D2D1::ColorF(1, 1, 1, (float)e));
+            v.rt->FillEllipse({{xm, cy}, rk, rk}, v.pen);
+            const D2D1_RECT_F input{x1+12*d,r.top+6*d,r.right-38*d,r.bottom-6*d};
+            const D2D1_RECT_F reset{r.right-34*d,r.top+6*d,r.right-4*d,r.bottom-6*d};
+            riquadro(input,focusedSlider==int(i)||sopra==Z_NUMBER+int(i));
+            riquadro(reset,sopra==Z_DEFAULT+int(i));
+            aggiungiZona(input,Z_NUMBER+int(i));aggiungiZona(reset,Z_DEFAULT+int(i));
+            v.testo(testi::isola(std::to_wstring(val)+c.unita),fCentro,input,inkS);
+            v.testo(L"↺",fCentro,reset,inkS);
+            y += 60 * d;
+        };
+        for(size_t i=0;i<cursori.size();++i)
+            if(cursori[i].sezione==sezione&&cursori[i].clock<0&&!cursori[i].stageField)drawSlider(i);
+        if (sezione == S_DOCK) {
+            auto choices=[&](int id,const wchar_t* title,const auto& labels,int selected) {
+                v.testo(title,fVoce,{L+16*d,y,R-16*d,y+28*d},inkS);
+                y+=30*d;
+                const float step=(R-L)/labels.size();
+                for(size_t j=0;j<labels.size();++j){
+                    D2D1_RECT_F button{L+step*j,y,L+step*(j+1)-4*d,y+36*d};
+                    riquadro(button,int(j)==selected||sopra==id+int(j));
+                    aggiungiZona(button,id+int(j));v.testo(labels[j],fCentro,button,inkS);
+                }
+                y+=44*d;
+            };
+            const std::array display{clockText(L"Chính",L"Primary"),clockText(L"Đã chọn",L"Selected"),
+                clockText(L"Đang dùng",L"Active"),clockText(L"Theo mép",L"Edge follow")};
+            choices(6250,clockText(L"Màn hình Dock",L"Dock display"),display,valori().dockDisplayMode);
+            choices(6257,clockText(L"Chế độ đa màn hình",L"Simultaneous displays"),
+                std::array{clockText(L"Tất cả màn hình",L"All displays")},valori().dockDisplayMode==4?0:-1);
+            if(valori().dockDisplayMode==1){
+                const auto name=valori().dockDisplayName.empty()?std::wstring(clockText(L"Chọn màn hình",L"Choose display")):valori().dockDisplayName;
+                choices(6254,clockText(L"Màn hình đã chọn",L"Selected display"),std::array{name.c_str()},-1);
+            }
+            const std::array start{L"Windows",L"TLauncher",clockText(L"Chọn ảnh",L"Choose image"),clockText(L"Đặt lại",L"Reset")};
+            choices(6240,clockText(L"Biểu tượng nút Start",L"Start button artwork"),start,valori().startMode);
+            const std::array position{clockText(L"Đầu",L"Start"),clockText(L"Giữa",L"Center"),clockText(L"Cuối",L"End"),clockText(L"Tùy chỉnh",L"Custom")};
+            choices(6204,clockText(L"Vị trí thanh thu nhỏ",L"Collapsed bar alignment"),position,valori().dockBarAlignment);
+            const std::array corners{clockText(L"Hệ thống",L"System"),clockText(L"Vuông",L"Square"),clockText(L"Bo ít",L"Small"),clockText(L"Bo vừa",L"Medium"),clockText(L"Bo nhiều",L"Large"),clockText(L"Tùy chỉnh",L"Custom")};
+            const int radius=valori().dockCornerRadius;
+            const int preset=radius<0?0:radius==0?1:radius==5?2:radius==10?3:radius==18?4:5;
+            choices(6210,clockText(L"Độ bo góc Dock",L"Dock corner radius"),corners,preset);
+            const wchar_t* modes[]={testi::t(L"Sempre visibile",L"Always visible"),testi::t(L"Nascondi automaticamente",L"Auto-hide"),testi::t(L"Barra compatta",L"Collapsed bar")};
+            for(int i=0;i<3;++i){D2D1_RECT_F r{L,y,R,y+44*d};riquadro(r,sopra==6200+i);aggiungiZona(r,6200+i);v.testo(modes[i],fVoce,{L+16*d,y,R-74*d,y+44*d},inkS);levetta(R-58*d,y+22*d,valori().dockVisibility==i?1.f:0.f,(float)e);y+=50*d;}
+            {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6203);aggiungiZona(r,6203);
+             v.testo(testi::t(L"Barra a schermo intero",L"Show collapsed bar in fullscreen"),fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);
+             levetta(R-58*d,y+24*d,valori().dockBarFullscreen?1.f:0.f,(float)e);y+=54*d;}
+            {   // posizione (1.3.0, Fase 3): il bordo dello schermo dove sta il dock; quattro scelte
+                const D2D1_RECT_F ra = {L, y, R, y + 64 * d};
+                riquadro(ra, false);
+                v.testo(testi::t(L"Posizione", L"Position"), fVoce, {ra.left + 16 * d, ra.top, ra.left + 160 * d, ra.bottom}, inkS);
+                const float x0 = ra.left + 170 * d, larg = ra.right - 16 * d - x0, h = 34 * d, yl = ra.top + 15 * d;
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+                v.rt->FillRoundedRectangle({{x0, yl, x0 + larg, yl + h}, h / 2, h / 2}, v.pen);
+                const wchar_t* nomi[4] = {testi::t(L"In basso", L"Bottom"), testi::t(L"In alto", L"Top"), testi::t(L"A sinistra", L"Left"), testi::t(L"A destra", L"Right")};
+                for (int i = 0; i < 4; i++) {
+                    const D2D1_RECT_F r = {x0 + larg * i / 4 + 3 * d, yl + 3 * d, x0 + larg * (i + 1) / 4 - 3 * d, yl + h - 3 * d};
+                    zone.push_back({r, 140 + i});
+                    if (valori().dockLato == i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    } else if (sopra == 140 + i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    }
+                    v.testo(nomi[i], fCentro, r, inkS);
+                }
+                y += 70 * d;
+            }
+            // colore del dock: automatico (meta' chiaro e meta' scuro), i colori pronti, e "+" per sceglierne uno
+            const D2D1_RECT_F r = {L, y, R, y + 54 * d};
+            riquadro(r, false);
+            const float rc = 10 * d, passo = 28 * d, cy = (r.top + r.bottom) / 2;
+            const float xFine = r.right - 16 * d - rc, xInizio = xFine - passo * (N_COLORI + 1);
+            v.testo(testi::t(L"Colore", L"Color"), fVoce, {r.left + 16 * d, r.top + 7 * d, xInizio - 16 * d, r.top + 29 * d}, inkS);
+            v.testo(testi::t(L"Del vetro del dock", L"Of the dock's glass"), fSotto, {r.left + 16 * d, r.top + 28 * d, xInizio - 16 * d, r.top + 48 * d}, tenueS);
+            const DWORD scelto = valori().dockColore;
+            bool pronto = false;
+            for (int k = 0; k < N_COLORI; k++) if (scelto == (COLORE_SCELTO | COLORI[k])) pronto = true;
+            for (int k = 0; k <= N_COLORI + 1; k++) {
+                const int id = Z_COLORE + k;
+                const float cx = xInizio + passo * k;
+                const D2D1_ELLIPSE el = {{cx, cy}, rc, rc};
+                aggiungiZona({cx - passo / 2, r.top, cx + passo / 2, r.bottom}, id);
+                const bool attivo = k == 0 ? !(scelto & COLORE_SCELTO)
+                                  : k <= N_COLORI ? scelto == (COLORE_SCELTO | COLORI[k - 1])
+                                                  : ((scelto & COLORE_SCELTO) && !pronto);
+                if (k == 0) {   // automatico: meta' chiaro e meta' scuro
+                    v.pen->SetColor(D2D1::ColorF(0.96f, 0.96f, 0.97f, (float)e)); v.rt->FillEllipse(el, v.pen);
+                    v.pen->SetColor(D2D1::ColorF(0.17f, 0.17f, 0.18f, (float)e));
+                    v.rt->PushAxisAlignedClip({cx, cy - rc, cx + rc, cy + rc}, D2D1_ANTIALIAS_MODE_ALIASED);
+                    v.rt->FillEllipse(el, v.pen); v.rt->PopAxisAlignedClip();
+                } else if (k <= N_COLORI) {
+                    v.pen->SetColor(colore(COLORI[k - 1], (float)e)); v.rt->FillEllipse(el, v.pen);
+                } else {        // il proprio: il colore scelto, oppure un "+"
+                    if (attivo) { v.pen->SetColor(colore(scelto, (float)e)); v.rt->FillEllipse(el, v.pen); }
+                    else {
+                        v.pen->SetColor(tenueS); v.rt->DrawEllipse(el, v.pen, 1.4f * d);
+                        v.rt->DrawLine({cx - 4.5f * d, cy}, {cx + 4.5f * d, cy}, v.pen, 1.6f * d);
+                        v.rt->DrawLine({cx, cy - 4.5f * d}, {cx, cy + 4.5f * d}, v.pen, 1.6f * d);
+                    }
+                }
+                // bordo sottile (i colori chiari si vedono anche sul riquadro chiaro), anello blu su quello scelto
+                v.pen->SetColor(D2D1::ColorF(0, 0, 0, 0.15f * (float)e)); v.rt->DrawEllipse(el, v.pen, 1.0f);
+                if (attivo || sopra == id) {
+                    v.pen->SetColor(attivo ? D2D1::ColorF(blu.r, blu.g, blu.b, (float)e) : tenueS);
+                    v.rt->DrawEllipse({{cx, cy}, rc + 3.5f * d, rc + 3.5f * d}, v.pen, 2.0f * d);
+                }
+            }
+            y += 60 * d;
+            if (nascDock.empty()) {
+                riga(testi::t(L"App nascoste dal dock", L"Hidden dock apps"),
+                     testi::t(L"Nessuna. Clic destro su un'app aperta nel dock per nasconderla", L"None. Right-click an open app in the dock to hide it"));
+            } else {
+                const std::wstring subTit = std::to_wstring(nascDock.size()) + testi::t(nascDock.size() == 1 ? L" app nascosta" : L" app nascoste",
+                                                                                        nascDock.size() == 1 ? L" hidden app" : L" hidden apps");
+                const D2D1_RECT_F rh = {L, y, R, y + 54 * d};
+                riquadro(rh, false);
+                float limTit = rh.right - 16 * d;
+                if (nascDock.size() > 1) {
+                    const std::wstring tb = testi::t(L"Mostra tutte", L"Show all");
+                    const float lw = v.larghezza(tb, fCentro) + 30 * d;
+                    const D2D1_RECT_F rb = {R - 16 * d - lw, y + 12 * d, R - 16 * d, y + 42 * d};
+                    aggiungiZona(rb, Z_MOSTRA_TUTTE);
+                    v.pen->SetColor(D2D1::ColorF(blu.r, blu.g, blu.b, (sopra == Z_MOSTRA_TUTTE ? 1.0f : 0.88f) * (float)e));
+                    v.rt->FillRoundedRectangle({rb, 15 * d, 15 * d}, v.pen);
+                    v.testo(tb, fCentro, rb, D2D1::ColorF(1, 1, 1, (float)e));
+                    limTit = rb.left - 12 * d;
+                }
+                v.testo(testi::t(L"App nascoste dal dock", L"Hidden dock apps"), fVoce, {rh.left + 16 * d, rh.top + 7 * d, limTit, rh.top + 29 * d}, inkS);
+                v.testo(subTit, fSotto, {rh.left + 16 * d, rh.top + 28 * d, limTit, rh.top + 48 * d}, tenueS);
+                y += 60 * d;
+                for (int k = 0; k < nNascVis; k++) {
+                    const D2D1_RECT_F ra = {L, y, R, y + 54 * d};
+                    const int id = Z_MOSTRA_APP + k;
+                    riquadro(ra, false);
+                    const std::wstring tb = testi::t(L"Mostra", L"Show");
+                    const float lw = v.larghezza(tb, fCentro) + 24 * d;
+                    const D2D1_RECT_F rb = {ra.right - 16 * d - lw, y + 12 * d, ra.right - 16 * d, y + 42 * d};
+                    aggiungiZona(rb, id);
+                    v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, (sopra == id ? 0.16f : 0.08f) * (float)e)
+                                            : D2D1::ColorF(0, 0, 0, (sopra == id ? 0.10f : 0.05f) * (float)e));
+                    v.rt->FillRoundedRectangle({rb, 15 * d, 15 * d}, v.pen);
+                    v.testo(tb, fCentro, rb, inkS);
+                    v.testo(nascDock[k].second, fVoce, {ra.left + 16 * d, ra.top + 7 * d, rb.left - 12 * d, ra.top + 29 * d}, inkS);
+                    v.testo(testi::t(L"Nascosta nel dock", L"Hidden in dock"), fSotto, {ra.left + 16 * d, ra.top + 28 * d, rb.left - 12 * d, ra.top + 48 * d}, tenueS);
+                    y += 60 * d;
+                }
+            }
+        }
+        if (sezione == S_NOTCH)
+            riga(testi::t(L"Nel notch, sempre", L"Always in the notch"),
+                 testi::t(L"Musica, timer, scaffale dei file, microfono e webcam, batteria e cuffie", L"Music, timer, file shelf, microphone and camera, battery and headphones"));
+        if (sezione == S_TASTIERA) {
+            riga(testi::t(L"Ctrl+Win+T", L"Ctrl+Win+T"), testi::t(L"Tiene la finestra attiva sempre in primo piano (di nuovo per toglierlo)", L"Keeps the active window always on top (again to undo)"));
+            riga(testi::t(L"Maiusc+clic destro", L"Shift+right-click"), testi::t(L"Il menu di Windows, anche con il menu di TLauncher acceso", L"The Windows menu, even with the TLauncher menu on"));
+        }
+        if(sezione==S_TASTIERA){
+            const auto& opts=valori();
+            auto captureOption=[&](int id,const std::wstring& text){
+                const D2D1_RECT_F r{L,y,R,y+44*d};riquadro(r,sopra==id);aggiungiZona(r,id);
+                v.testo(text,fVoce,{L+16*d,y,R-16*d,y+44*d},inkS);y+=50*d;
+            };
+            const wchar_t* captureNames[]={clockText(L"Chụp và sửa ảnh",L"Capture and edit screenshot"),clockText(L"Quay / dừng",L"Record / stop"),clockText(L"Tạm dừng / tiếp tục",L"Pause / resume")};
+            for(int i=0;i<3;++i){
+                captureOption(6270+i,std::wstring(captureNames[i])+L": "+(captureListening==i?clockText(L"Nhấn tổ hợp phím (Esc hủy)",L"Press shortcut (Esc cancels)"):shortcuts::label(opts.captureKeys[i])));
+                captureOption(6273+i,clockText(L"Khôi phục phím mặc định",L"Restore default shortcut"));
+            }
+            captureOption(6260,std::wstring(clockText(L"Tốc độ quay: ",L"Recording rate: "))+std::to_wstring(opts.captureFps)+L" FPS");
+            captureOption(6261,opts.captureAudio?clockText(L"Âm thanh hệ thống: bật",L"System audio: on"):clockText(L"Âm thanh hệ thống: tắt",L"System audio: off"));
+            captureOption(6262,opts.captureFolder.empty()?clockText(L"Đổi thư mục lưu ảnh và video",L"Set screenshot and recording folder"):opts.captureFolder.c_str());
+        }
+        if (sezione == S_CURSORE) disegnaCursori(L, R, y, e, ink, tenue, blu, rr, H);
+        if (sezione == S_WALLPAPER) wallpaperPage.draw(v, L, R, y, fVoce, fSotto, fCentro, inkS, tenueS, blu, (float)e, aggiungiZona, sopra);
+        if(sezione==S_SPOTLIGHT){
+            const wchar_t* labels[]={testi::t(L"Attiva Spotlight",L"Enable Spotlight"),testi::t(L"Attiva scorciatoia",L"Enable shortcut"),L"FluidWin Launcher",testi::t(L"Spotlight compatto",L"Compact Spotlight"),testi::t(L"Spotlight a schermo intero",L"Fullscreen Spotlight"),testi::t(L"Start di Windows",L"Windows Start")};
+            for(int i=0;i<6;++i){D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6300+i);aggiungiZona(r,6300+i);v.testo(labels[i],fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);bool on=i==0?valori().spotlightEnabled:i==1?valori().spotlightAltSpace:valori().spotlightMode==i-2;levetta(R-58*d,y+24*d,on?1.f:0.f,(float)e);y+=54*d;}
+            {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6306);aggiungiZona(r,6306);v.testo(shortcuts::label(valori().spotlightShortcut),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
+            {const D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6313);aggiungiZona(r,6313);
+             v.testo(clockText(L"Hiệu ứng Spotlight",L"Spotlight animation"),fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);
+             levetta(R-58*d,y+24*d,valori().spotlightAnimation?1.f:0.f,float(e));y+=54*d;}
+            riga(L"F6",testi::t(L"Alterna Spotlight compatto e schermo intero",L"Switch Compact and Fullscreen Spotlight"));
+        }
+        if (sezione == S_STAGE) {
+            auto& s=valori().stage;
+            auto toggle=[&](const wchar_t* label,int id,bool on) {
+                D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==id);aggiungiZona(r,id);
+                v.testo(label,fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);
+                levetta(R-58*d,y+24*d,on?1.f:0.f,(float)e);y+=54*d;
+            };
+            auto stageSlider=[&](int stage::Settings::* member){
+                for(size_t i=0;i<cursori.size();++i)if(cursori[i].stageField==member){drawSlider(i);return;}
+            };
+            toggle(testi::t(L"Stage Manager",L"Stage Manager"),6000,s.enabled);
+            toggle(testi::t(L"Carte prospettiche",L"Perspective cards"),6001,s.perspective);
+
+            toggle(testi::t(L"Stage a destra",L"Stage on the right"),6007,s.right);
+            {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6008);aggiungiZona(r,6008);
+             const wchar_t* names[]={testi::t(L"Schermo del dock",L"Dock display"),testi::t(L"Schermo principale",L"Primary display"),testi::t(L"Tutti gli schermi",L"All displays"),testi::t(L"Schermo selezionato",L"Selected display")};
+             v.testo(names[std::clamp(s.monitor,0,3)],fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
+            if(s.monitor==3){D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6009);aggiungiZona(r,6009);
+                v.testo(s.display.empty()?testi::t(L"Scegli schermo",L"Choose display"):s.display.c_str(),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
+            stageSlider(&stage::Settings::height);
+            stageSlider(&stage::Settings::spacing);
+            stageSlider(&stage::Settings::opacity);
+            stageSlider(&stage::Settings::edgeGap);
+            auto surfaceRow=[&](int id,const wchar_t* label){
+                D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==id);aggiungiZona(r,id);
+                v.testo(label,fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;
+            };
+            surfaceRow(6002,s.reserve?clockText(L"Stage: luôn hiện, dành chỗ",L"Stage: always visible, reserve workspace"):
+                s.autoHide?clockText(L"Stage: tự ẩn",L"Stage: auto-hide"):clockText(L"Stage: hiển thị nổi",L"Stage: overlay"));
+            if(s.reserve)stageSlider(&stage::Settings::reserveWidth);
+            surfaceRow(6024,s.background==0?clockText(L"Nền Stage: trong suốt",L"Stage background: transparent"):
+                s.background==1?clockText(L"Nền Stage: kính",L"Stage background: glass"):
+                clockText(L"Nền Stage: màu tùy chỉnh",L"Stage background: custom color"));
+            if(s.background!=0)stageSlider(&stage::Settings::railOpacity);
+            stageSlider(&stage::Settings::cardOpacity);
+            if(s.background==2)surfaceRow(6029,clockText(L"Chọn màu nền Stage",L"Choose Stage background color"));
+            toggle(L"Stage Peek",6003,s.peek);
+            toggle(testi::t(L"Anteprima dal vivo",L"Live preview"),6004,s.peekLive);
+            toggle(testi::t(L"Animazione anteprima",L"Preview animation"),6005,s.peekAnimation);
+            toggle(testi::t(L"Clic per attivare",L"Click to activate"),6006,s.clickActivate);
+            stageSlider(&stage::Settings::peekDelay);
+            stageSlider(&stage::Settings::peekSize);
+            toggle(testi::t(L"Scorciatoia Stage",L"Stage shortcut"),6023,valori().stageShortcutEnabled);
+            {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6022);aggiungiZona(r,6022);v.testo(shortcuts::label(valori().stageShortcut),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
+        }
+        if(sezione==S_CLOCKS) {
+            for(size_t i=0;i<valori().clocks.size();++i) {
+                const auto& clock=valori().clocks[i];
+                const int base=6400+int(i)*20;
+                auto row=[&](int id,const wchar_t* label,const std::wstring& value,const bool* toggle=nullptr) {
+                    const D2D1_RECT_F rect{L,y,R,y+42*d};
+                    riquadro(rect,sopra==base+id);aggiungiZona(rect,base+id);
+                    v.testo(label,fVoce,{L+16*d,y,R-140*d,y+42*d},inkS);
+                    if(toggle)levetta(R-58*d,y+21*d,*toggle?1.f:0.f,float(e));
+                    else v.testo(value,fSotto,{R-155*d,y,R-12*d,y+42*d},tenueS);
+                    y+=48*d;
+                };
+                row(0,i?clockText(L"Đồng hồ 2",L"Clock 2"):clockText(L"Đồng hồ 1",L"Clock 1"),L"",&clock.enabled);
+                row(1,clockText(L"Khóa vị trí",L"Lock position"),L"",&clock.locked);
+                row(2,clockText(L"Cho chuột bấm xuyên",L"Click through"),L"",&clock.clickThrough);
+                row(3,clockText(L"Hiện ngày",L"Show date"),L"",&clock.date);
+                row(4,clockText(L"Hiện giây",L"Show seconds"),L"",&clock.seconds);
+                row(5,clockText(L"Kiểu hiển thị",L"Style"),clock.style?clockText(L"Gọn",L"Compact"):clockText(L"Cổ điển",L"Classic"));
+                row(14,clockText(L"Ngôn ngữ đồng hồ",L"Clock language"),clock.language==1?L"Tiếng Việt":clock.language==2?L"English":clockText(L"Hệ thống",L"System"));
+                row(6,clockText(L"Màn hình",L"Display"),clock.display.empty()?clockText(L"Tự động",L"Automatic"):clock.display);
+                row(7,clockText(L"Đặt lại vị trí",L"Reset position"),L"");
+                row(8,clockText(L"Font chữ",L"Font family"),clock.font.empty()?clockText(L"Mặc định",L"Default"):clock.font);
+                row(9,clockText(L"Màu chữ",L"Text color"),L"…");
+                const int offsetId=6440+int(i)*16-base;
+                const wchar_t* resets[]={clockText(L"Đặt lại dòng giờ",L"Reset time line"),
+                    clockText(L"Đặt lại dòng thứ",L"Reset weekday line"),clockText(L"Đặt lại dòng ngày",L"Reset date line")};
+                for(size_t j=0;j<cursori.size();++j){
+                    const auto& slider=cursori[j];if(slider.clock!=int(i))continue;
+                    if(clock.style&&(slider.slot==4||slider.slot==5||slider.slot==9))continue;
+                    drawSlider(j);
+                    if(slider.slot>=8){const int line=slider.slot-8;row(offsetId+12+line,resets[line],L"");}
+                }
+                row(offsetId+15,clockText(L"Đặt lại bố cục",L"Reset layout"),L"");
+                y+=8*d;
+            }
+        }
+        if (scorre) {
+            v.rt->PopAxisAlignedClip();
+            // quanto si puo' scorrere: l'altezza del contenuto (y senza lo scorrimento) meno lo spazio visibile, con un
+            // margine sul fondo. Se la finestra e' cresciuta (o la sezione accorciata) lo scorrimento rientra al
+            // prossimo scatto; qui si disegna comunque con quello che c'e'
+            const float alto = y + scorriSez - y0, visibile = H - 12 * d - y0;
+            massimoSez = std::max(0.0f, alto - visibile);
+            scorriSez = std::min(scorriSez, massimoSez);   // (vale dal prossimo disegno)
+            // zone della sezione: solo la parte visibile (sotto il titolo e dentro la finestra); le altre via
+            for (size_t k = zona0; k < zone.size();) {
+                D2D1_RECT_F& z = zone[k].r;
+                z.top = std::max(z.top, cimaSez); z.bottom = std::min(z.bottom, H);
+                if (z.bottom <= z.top) zone.erase(zone.begin() + (std::ptrdiff_t)k); else k++;
+            }
+            drawScroll(1,W,y0,visibile,massimoSez,scorriSez);
+        }
+        if (strato) { v.rt->PopLayer(); v.rt->SetTransform(D2D1::Matrix3x2F::Identity()); }
+        v.finisci();
+    }
+
+    // Sezione Cursore: la zona dove trascinare il pacchetto (o cliccarla per sceglierlo), poi "Cursori di Windows" e i
+    // pacchetti installati (anteprima della freccia, nome, quanti cursori, pallino della scelta, Rimuovi)
+    void disegnaCursori(float L, float R, float y, double e, D2D1_COLOR_F ink, D2D1_COLOR_F tenue, D2D1_COLOR_F blu, float rr, float H) {
+        const float d = v.dpi, fe = (float)e;
+        const D2D1_COLOR_F inkS = {ink.r, ink.g, ink.b, ink.a * fe}, tenueS = {tenue.r, tenue.g, tenue.b, tenue.a * fe};
+        if (giroAnteprime != v.giroRt) { liberaAnteprime(); giroAnteprime = v.giroRt; }
+        // zona del pacchetto: bordo tratteggiato
+        {
+            const D2D1_RECT_F r = {L, y, R, y + 92 * d};
+            zone.push_back({r, Z_PACCHETTO});
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, (sopra == Z_PACCHETTO ? 0.09f : 0.05f) * fe) : D2D1::ColorF(1, 1, 1, (sopra == Z_PACCHETTO ? 0.75f : 0.5f) * fe));
+            v.rt->FillRoundedRectangle({r, rr, rr}, v.pen);
+            v.pen->SetColor(erroreCursori ? D2D1::ColorF(0.95f, 0.30f, 0.30f, 0.8f * fe) : D2D1::ColorF(blu.r, blu.g, blu.b, (installando ? 0.9f : 0.55f) * fe));
+            const float m = 6 * d, x0 = r.left + m, x1 = r.right - m, y0 = r.top + m, y1 = r.bottom - m, tr = 6 * d, sp = 8 * d;
+            const int nx = (int)((x1 - x0 - 2 * tr) / (2 * sp)) + 1, ny = (int)((y1 - y0 - 2 * tr) / (2 * sp)) + 1;
+            for (int k = 0; k < nx; k++) { const float x = x0 + tr + k * 2 * sp, xe = std::min(x + sp, x1 - tr); v.rt->DrawLine({x, y0}, {xe, y0}, v.pen, 1.4f * d); v.rt->DrawLine({x, y1}, {xe, y1}, v.pen, 1.4f * d); }
+            for (int k = 0; k < ny; k++) { const float yy = y0 + tr + k * 2 * sp, ye = std::min(yy + sp, y1 - tr); v.rt->DrawLine({x0, yy}, {x0, ye}, v.pen, 1.4f * d); v.rt->DrawLine({x1, yy}, {x1, ye}, v.pen, 1.4f * d); }
+            const std::wstring titolo = installando ? statoCursori : std::wstring(testi::t(L"Trascina qui un pacchetto di cursori", L"Drop a cursor pack here"));
+            const std::wstring sotto = installando ? std::wstring(testi::t(L"Un momento…", L"One moment…"))
+                                     : !statoCursori.empty() ? statoCursori
+                                     : std::wstring(testi::t(L"File .zip, .rar o .7z, oppure clicca per sceglierlo. Valgono solo con TLauncher aperto",
+                                                             L".zip, .rar or .7z file, or click to choose it. Used only while TLauncher is open"));
+            v.testo(titolo, fVoce, {r.left + 22 * d, r.top + 20 * d, r.right - 22 * d, r.top + 44 * d}, inkS);
+            v.testo(sotto, fSotto, {r.left + 22 * d, r.top + 46 * d, r.right - 22 * d, r.top + 70 * d},
+                    erroreCursori && !installando ? D2D1::ColorF(0.95f, 0.30f, 0.30f, fe) : tenueS);
+            y += 100 * d;
+        }
+        // scelte: Windows e i pacchetti, quanti ne stanno; gli altri con la rotella (accanto al titolo quali si vedono)
+        const float riga = 50 * d, passo = 56 * d;
+        const int posto = std::max(1, (int)((H - 14 * d - y) / passo)), tutte = 1 + (int)pacchetti.size();
+        scorriCursori = std::clamp(scorriCursori, 0, std::max(0, tutte - posto));
+        if (tutte > posto) {
+            // (l'intervallo isolato: in arabo "1–6" fra due numeri si leggerebbe "6–1")
+            const std::wstring quali = testi::isola(std::to_wstring(scorriCursori + 1) + L"–" + std::to_wstring(std::min(tutte, scorriCursori + posto))) +
+                                       testi::t(L" di ", L" of ") + std::to_wstring(tutte) + testi::t(L" · scorri", L" · scroll");
+            v.testo(quali, fSotto, {R - 220 * d, 26 * d, R - 60 * d, 50 * d}, tenueS);
+        }
+        const std::wstring& scelto = valori().cursore;
+        for (int i = scorriCursori - 1; i < (int)pacchetti.size() && i + 1 < scorriCursori + posto; i++) {
+            const D2D1_RECT_F r = {L, y, R, y + riga};
+            const int id = i < 0 ? Z_WINDOWS : Z_SCEGLI + i;
+            const bool attivo = i < 0 ? scelto.empty() : scelto == pacchetti[i].nome;
+            zone.push_back({{r.left, r.top, r.right - (i < 0 ? 0 : 96 * d), r.bottom}, id});
+            v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, (sopra == id ? 0.10f : 0.06f) * fe) : D2D1::ColorF(1, 1, 1, (sopra == id ? 0.75f : 0.55f) * fe));
+            v.rt->FillRoundedRectangle({r, rr, rr}, v.pen);
+            // pallino della scelta
+            const float cx = r.left + 22 * d, cy = (r.top + r.bottom) / 2;
+            v.pen->SetColor(attivo ? D2D1::ColorF(blu.r, blu.g, blu.b, fe) : tenueS);
+            v.rt->DrawEllipse({{cx, cy}, 8 * d, 8 * d}, v.pen, 1.6f * d);
+            if (attivo) v.rt->FillEllipse({{cx, cy}, 4.5f * d, 4.5f * d}, v.pen);
+            float xt = r.left + 42 * d;
+            if (i >= 0) {   // anteprima della freccia
+                if ((int)anteprime.size() < (int)pacchetti.size()) anteprime.resize(pacchetti.size(), nullptr);
+                if (!anteprime[i]) anteprime[i] = anteprima(pacchetti[i].freccia, (int)std::lround(64 * d));
+                // su un riquadro chiaro: i cursori hanno quasi sempre il bordo scuro, sul tema scuro non si vedrebbero
+                const float q = 34 * d;
+                const D2D1_RECT_F rq = {xt, cy - q / 2, xt + q, cy + q / 2};
+                v.pen->SetColor(D2D1::ColorF(0.93f, 0.94f, 0.96f, (v.scuro ? 0.92f : 0.75f) * fe));
+                v.rt->FillRoundedRectangle({rq, 8 * d, 8 * d}, v.pen);
+                if (anteprime[i]) {
+                    const D2D1_SIZE_F s = anteprime[i]->GetSize();
+                    const float lato = 24 * d, k = std::min(lato / std::max(s.width, s.height), 1.5f * d);
+                    const float bw = s.width * k, bh = s.height * k, bx = (rq.left + rq.right - bw) / 2, by = (rq.top + rq.bottom - bh) / 2;
+                    v.rt->DrawBitmap(anteprime[i], {bx, by, bx + bw, by + bh}, fe, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                }
+                xt += 46 * d;
+            }
+            const std::wstring nome = i < 0 ? std::wstring(testi::t(L"Cursori di Windows", L"Windows cursors")) : pacchetti[i].nome;
+            const std::wstring info = i < 0 ? std::wstring(testi::t(L"Quelli scelti nelle impostazioni di Windows", L"The ones chosen in Windows settings"))
+                                            : std::to_wstring(pacchetti[i].quanti) + testi::t(L" cursori", L" cursors");
+            v.testo(nome, fVoce, {xt, r.top + 5 * d, r.right - 104 * d, r.top + 26 * d}, inkS);
+            v.testo(info, fSotto, {xt, r.top + 25 * d, r.right - 104 * d, r.top + 45 * d}, tenueS);
+            if (i >= 0) {   // Rimuovi
+                const std::wstring tr = testi::t(L"Rimuovi", L"Remove");
+                const float lw = v.larghezza(tr, fCentro) + 24 * d;
+                const D2D1_RECT_F rb = {r.right - 12 * d - lw, cy - 14 * d, r.right - 12 * d, cy + 14 * d};
+                zone.push_back({rb, Z_RIMUOVI + i});
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, (sopra == Z_RIMUOVI + i ? 0.16f : 0.08f) * fe) : D2D1::ColorF(0, 0, 0, (sopra == Z_RIMUOVI + i ? 0.10f : 0.05f) * fe));
+                v.rt->FillRoundedRectangle({rb, 14 * d, 14 * d}, v.pen);
+                v.testo(tr, fCentro, rb, inkS);
+            }
+            y += passo;
+        }
+    }
+
+    // interruttore in stile iOS, k = 0 spento .. 1 acceso; a = trasparenza
+    void levetta(float x, float cy, float k, float a = 1) {
+        const float d = v.dpi, w = 42 * d, h = 24 * d;
+        const D2D1_RECT_F r = {x, cy - h / 2, x + w, cy + h / 2};
+        const D2D1_COLOR_F spento = v.scuro ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.14f);
+        const D2D1_COLOR_F acceso = D2D1::ColorF(0.20f, 0.78f, 0.35f, 1);
+        v.pen->SetColor(D2D1::ColorF(spento.r + (acceso.r - spento.r) * k, spento.g + (acceso.g - spento.g) * k,
+                                     spento.b + (acceso.b - spento.b) * k, (spento.a + (acceso.a - spento.a) * k) * a));
+        v.rt->FillRoundedRectangle({r, h / 2, h / 2}, v.pen);
+        v.pen->SetColor(D2D1::ColorF(1, 1, 1, a));
+        v.rt->FillEllipse({{x + h / 2 + (w - h) * k, cy}, h / 2 - 2.5f * d, h / 2 - 2.5f * d}, v.pen);
+    }
+};
+
+}  // namespace impostazioni

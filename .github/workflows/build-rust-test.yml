@@ -1,8 +1,8 @@
-name: Build TLauncher Rust
+name: Build TLauncher
 
 on:
   push:
-    branches: [main, codex/rust-dock, codex/unified-spotlight-v1.0.2]
+    branches: [main, codex/rust-dock, codex/unified-spotlight-v1.0.2, codex/fluidwin-integration-v1.0.3, codex/fluidwin-native-base-v1.0.3, codex/native-wallpaper-reengineering-v1.0.3, codex/native-stage-spotlight-reengineering-v1.0.3]
     tags: [v*]
   workflow_dispatch:
 
@@ -10,9 +10,350 @@ permissions:
   contents: read
 
 jobs:
-  build-rust:
+  fluidwin-baseline:
+    if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.0.3'
     runs-on: windows-latest
     timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout exact unmodified FluidWin reference
+        uses: actions/checkout@v4
+        with:
+          repository: clooudfn/FluidWin
+          ref: 2f773a8733b84c7dbee88fff6628d14e9ac802b9
+          path: upstream-fluidwin
+          persist-credentials: false
+      - name: Reuse exact hosted upstream reference evidence
+        id: baseline-cache
+        uses: actions/cache@v4
+        with:
+          path: baseline-evidence
+          key: fluidwin-phase0-2f773a8-v2-${{ hashFiles('tests/fluidwin-baseline.cpp','tests/fluidwin-baseline.rc','tests/upstream-runtime-smoke.ps1') }}
+      - name: Install upstream toolchain on hosted runner
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc git
+      - name: Build original application and exercise original renderer
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream-fluidwin rev-parse HEAD)" = '2f773a8733b84c7dbee88fff6628d14e9ac802b9'
+          mkdir -p baseline-evidence
+          cd upstream-fluidwin
+          windres icona.rc -O coff -o ../baseline-evidence/icona.o
+          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -ltaskschd -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt'
+          g++ -O2 -std=gnu++20 -Wall -municode -mwindows fluidwin.cpp ../baseline-evidence/icona.o -o ../baseline-evidence/FluidWin-reference.exe $libs -static
+          cd ..
+          windres -I tests tests/fluidwin-baseline.rc -O coff -o baseline-evidence/probe-manifest.o
+          g++ -O2 -std=gnu++20 -DNOMINMAX -Iupstream-fluidwin tests/fluidwin-baseline.cpp baseline-evidence/probe-manifest.o -o baseline-evidence/baseline-probe.exe $libs -static
+          ./baseline-evidence/baseline-probe.exe baseline-evidence
+          git -C upstream-fluidwin diff --exit-code
+          git -C upstream-fluidwin rev-parse HEAD > baseline-evidence/UPSTREAM-COMMIT.txt
+          sha256sum baseline-evidence/FluidWin-reference.exe > baseline-evidence/FluidWin-reference.exe.sha256
+      - name: Exercise untouched upstream startup, Launcher, Settings and Guardian
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tests/upstream-runtime-smoke.ps1 -Exe ./baseline-evidence/FluidWin-reference.exe -Evidence ./baseline-evidence
+      - name: Upload internal upstream baseline (never owner TEST)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluidwin-reference-baseline
+          path: baseline-evidence/
+          retention-days: 14
+          if-no-files-found: error
+  native-base:
+    permissions:
+      contents: read
+      actions: read
+    needs: wallpaper-contract
+    if: always() && (github.ref == 'refs/heads/codex/fluidwin-native-base-v1.0.3' || ((github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')) && needs.wallpaper-contract.result == 'success'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore exact hosted native build
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: native-build
+          key: native-base-ucrt64-unicode-v2-${{ hashFiles('native/fluidwin/*.h','native/fluidwin/fluidwin.cpp','native/fluidwin/icona.rc','native/fluidwin/icona.ico','native/fluidwin/sfondi/*.jpg','native/wallpaper/**','tests/native-base-contract.cpp','tests/native-phase3-contract.h','tests/clock-v102-reference.h','tests/wallpaper-accessibility.cpp','.github/workflows/build-rust-test.yml') }}
+      - uses: msys2/setup-msys2@v2
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc git
+      - name: Audit native source boundaries and provenance
+        shell: pwsh
+        run: |
+          ./tests/native-source-audit.ps1
+          ./tests/native-localization-contract.ps1
+          ./tests/native-resource-summary.ps1
+      - name: Compile complete upstream-based application and lifecycle contract
+        id: native-compile
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p native-build native-evidence
+          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -ltaskschd -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt -lopengl32 -lwtsapi32 -loleacc -lnormaliz -lpdh -lusp10'
+          (cd native/fluidwin && windres icona.rc -O coff -o ../../native-build/icon.o)
+          g++ -O2 -std=gnu++20 -Wall -municode -mwindows native/fluidwin/fluidwin.cpp native-build/icon.o -o native-build/TLauncher.exe $libs -static
+          g++ -O2 -std=gnu++20 -Wall -DUNICODE -D_UNICODE tests/native-base-contract.cpp native-build/icon.o -o native-build/native-contract.exe $libs -static
+          g++ -O2 -std=gnu++20 -Wall tests/wallpaper-accessibility.cpp -o native-build/wallpaper-accessibility.exe -loleacc -loleaut32 -lole32 -luuid -luser32 -static
+          mkdir -p native-build/runtime-licenses
+          for license_dir in /ucrt64/share/licenses/gcc* /ucrt64/share/licenses/libgcc* /ucrt64/share/licenses/libstdc++* /ucrt64/share/licenses/cc-libs* /ucrt64/share/licenses/libwinpthread* /ucrt64/share/licenses/mingw-w64*; do
+            if [ -d "$license_dir" ]; then cp -r "$license_dir" native-build/runtime-licenses/; fi
+          done
+          test -n "$(ls -A native-build/runtime-licenses)"
+      - name: Retain successful hosted compilation independently of runtime result
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: native-build
+          key: native-base-ucrt64-unicode-v2-${{ hashFiles('native/fluidwin/*.h','native/fluidwin/fluidwin.cpp','native/fluidwin/icona.rc','native/fluidwin/icona.ico','native/fluidwin/sfondi/*.jpg','native/wallpaper/**','tests/native-base-contract.cpp','tests/native-phase3-contract.h','tests/clock-v102-reference.h','tests/wallpaper-accessibility.cpp','.github/workflows/build-rust-test.yml') }}
+      - name: Verify real profile, Notch resources, native startup and Guardian recovery
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          ./tests/native-profile-migration.ps1 -NativeContract (Resolve-Path native-build/native-contract.exe).Path -Evidence (Resolve-Path native-evidence).Path | Tee-Object native-evidence/profile-migration.txt
+          $profile=Join-Path $env:RUNNER_TEMP 'tlauncher-native-trial-ci-contract'
+          New-Item -ItemType Directory -Path $profile -Force | Out-Null
+          [IO.File]::WriteAllText((Join-Path $profile '.tlauncher-native-trial'),"tlauncher-native isolated profile v1`n")
+          $env:TLAUNCHER_NATIVE_TRIAL_DIR=$profile
+          New-Item -ItemType Directory -Force native-build/assets | Out-Null
+          Copy-Item assets/widget native-build/assets -Recurse -Force
+          & ./native-build/native-contract.exe ./native-evidence
+          if ($LASTEXITCODE -ne 0) {throw "Native lifecycle contract failed: $LASTEXITCODE"}
+          ./tests/native-runtime-smoke.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
+          New-Item -ItemType Directory -Force native-evidence/production | Out-Null
+          ./tests/tdesk-production-migration.ps1 -Evidence (Resolve-Path native-evidence/production).Path
+          Copy-Item native-build/TLauncher.exe native-build/TDesk.exe
+          ./tests/native-runtime-smoke.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path -Production
+          ./tests/tdesk-startup-fixture.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path
+      - uses: actions/download-artifact@v4
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
+        with:
+          name: native-wallpaper-assets
+          path: native-build/wallpaper
+      - name: Restore hosted-only software GL for full executable verification
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/wallpaper-mesa
+          key: hosted-mesa-26.3.1-64e84cf13d67dd35
+          fail-on-cache-miss: true
+      - name: Verify customized migrated profile through normal product startup and restart
+        if: (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')
+        shell: pwsh
+        run: ./tests/native-migrated-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path -Mesa (Join-Path $env:RUNNER_TEMP 'wallpaper-mesa')
+      - name: Compare accepted baseline with native wallpaper disabled and enabled
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/wallpaper-native-integration.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path -Mesa (Join-Path $env:RUNNER_TEMP 'wallpaper-mesa')
+      - name: Build and verify on-demand native capture tools
+        if: (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')
+        shell: pwsh
+        run: |
+          cargo test --release --locked --bin TLauncherCapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --bin TLauncherCapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/TLauncherCapture.exe native-build/
+      - name: Package immutable Native Base TEST
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $name='TLauncher-Native-1.0.3-${{ github.sha }}-win-x64'
+          $dir=Join-Path 'dist' $name
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item native-build/TLauncher.exe (Join-Path $dir TDesk.exe)
+          Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir branding) -Recurse
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3','refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')) {
+            Copy-Item native-build/TLauncherCapture.exe $dir
+          }
+          New-Item -ItemType Directory -Path (Join-Path $dir assets) -Force | Out-Null
+          Copy-Item assets/widget (Join-Path $dir assets) -Recurse
+          Copy-Item native-build/runtime-licenses (Join-Path $dir 'runtime-licenses') -Recurse
+          if (Test-Path native-build/wallpaper) {
+            Copy-Item native-build/wallpaper (Join-Path $dir 'wallpaper') -Recurse
+            'PHASE_2_WALLPAPER' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii
+          }
+          foreach ($file in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','TRADEMARKS.md') {Copy-Item $file $dir}
+          Copy-Item native/fluidwin/LICENSE (Join-Path $dir 'FLUIDWIN-LICENSE.txt')
+          Copy-Item native/fluidwin/PROVENANCE.json $dir
+          Copy-Item docs/NATIVE_BASE_UAT.md (Join-Path $dir 'NATIVE-BASE-UAT.md')
+          if (Test-Path native-build/wallpaper) {
+            Copy-Item docs/WALLPAPER_UAT.md (Join-Path $dir 'WALLPAPER-UAT.md')
+            Copy-Item docs/WALLPAPER_REENGINEERING.md (Join-Path $dir 'WALLPAPER-ARCHITECTURE.md')
+            Copy-Item docs/WALLPAPER_LAYER_AUDIT.md (Join-Path $dir 'WALLPAPER_LAYER_AUDIT.md')
+          }
+          if ('${{ github.ref }}' -notin @('refs/heads/main','refs/tags/v1.0.3')) { Copy-Item tools/native-owner-uat.ps1 $dir }
+          Copy-Item tools/native-profile-library.ps1,tools/tdesk-migrate-production.ps1 $dir
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3','refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')) {'PHASE_3_STAGE_SPOTLIGHT' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii; Copy-Item docs/PHASE3_UAT.md (Join-Path $dir 'STAGE-SPOTLIGHT-UAT.md')}
+          Copy-Item tools/legacy-uat-library.ps1 $dir
+          Copy-Item tools/native-resource-diagnostics.ps1,tools/native-resource-summary.ps1 $dir
+          Copy-Item tools/NATIVE-RESOURCE.cmd $dir
+          $docs=Join-Path $dir 'docs'
+          New-Item -ItemType Directory -Path (Join-Path $docs 'releases'),(Join-Path $docs 'native-screenshots'),(Join-Path $docs 'demo') -Force | Out-Null
+          Copy-Item docs/releases/v1.0.3.*.md (Join-Path $docs 'releases')
+          Copy-Item docs/demo/index.html (Join-Path $docs 'demo')
+          Copy-Item README.md,README.en.md,README.zh-CN.md,CHANGELOG.md $dir
+          Copy-Item native-evidence/production/*.png (Join-Path $docs 'native-screenshots')
+          if (Test-Path native-evidence/migrated-product-spotlight.png) {Copy-Item native-evidence/migrated-product-spotlight.png (Join-Path $docs 'native-screenshots')}
+          New-Item -ItemType Directory -Path (Join-Path $dir 'assets/branding') -Force | Out-Null
+          Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir 'assets/branding') -Recurse
+          '1.0.3' | Set-Content (Join-Path $dir 'VERSION.txt') -Encoding ascii
+          '${{ github.sha }}' | Set-Content (Join-Path $dir 'BUILD-COMMIT.txt') -Encoding ascii
+          '2f773a8733b84c7dbee88fff6628d14e9ac802b9' | Set-Content (Join-Path $dir 'UPSTREAM-COMMIT.txt') -Encoding ascii
+          $pe=(Get-Item (Join-Path $dir 'TDesk.exe')).VersionInfo
+          if ($pe.ProductVersion -cne '1.0.3' -or $pe.ProductName -cne 'TDesk' -or $pe.OriginalFilename -cne 'TDesk.exe') {throw 'Wrong TDesk PE identity'}
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3')) {
+            'TDESK_PRODUCTION' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii
+            $name='TDesk-1.0.3-win-x64'
+            Move-Item -LiteralPath $dir -Destination (Join-Path dist $name)
+            $dir=Join-Path dist $name
+          }
+          Compress-Archive -LiteralPath $dir -DestinationPath "dist/$name.zip"
+          $hash=(Get-FileHash "dist/$name.zip").Hash.ToLowerInvariant()
+          "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TLauncher-Native-Base-win-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-base-evidence
+          path: native-evidence/
+          retention-days: 30
+          if-no-files-found: warn
+  wallpaper-contract:
+    if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse exact hosted wallpaper verification
+        id: wallpaper-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            wallpaper-evidence/wallpaper
+            wallpaper-evidence/*.txt
+            wallpaper-evidence/*.log
+            wallpaper-evidence/*.png
+            wallpaper-evidence/verification-origin.json
+          key: native-wallpaper-verified-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/wallpaper/**','native/fluidwin/pool.h','native/fluidwin/tlauncher_identity.h','tests/wallpaper-contract.cpp','tests/wallpaper-renderer.cpp','tools/stage-wallpaper-assets.ps1','assets/shaders/**','prototype/*.frag','prototype/assets/*.png','.github/workflows/build-rust-test.yml') }}
+      - uses: msys2/setup-msys2@v2
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true'
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Compile native wallpaper ownership and topology contracts
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p wallpaper-evidence
+          g++ -O2 -std=gnu++20 -Wall -DUNICODE -D_UNICODE -DNOMINMAX tests/wallpaper-contract.cpp -o wallpaper-evidence/wallpaper-contract.exe -lopengl32 -lgdi32 -luser32 -lole32 -loleaut32 -luuid -static
+          g++ -O2 -std=gnu++20 -Wall -DUNICODE -D_UNICODE -DNOMINMAX tests/wallpaper-renderer.cpp -o wallpaper-evidence/wallpaper-renderer.exe -lopengl32 -lgdi32 -luser32 -lole32 -loleaut32 -luuid -lwindowscodecs -ldwmapi -ld3d11 -ldxgi -ldcomp -static
+      - name: Verify native configuration, physical topology and solar contracts
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & ./wallpaper-evidence/wallpaper-contract.exe 2>&1 | Tee-Object wallpaper-evidence/contracts.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Wallpaper contracts failed' }
+      - name: Stage only audited graphics assets for hosted visual verification
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tools/stage-wallpaper-assets.ps1 -Destination wallpaper-evidence
+      - name: Cache pinned software GL solely for hosted verification
+        id: mesa-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wallpaper-mesa
+          key: hosted-mesa-26.3.1-64e84cf13d67dd35
+      - name: Retrieve checksum-verified hosted software GL
+        if: steps.mesa-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $archive=Join-Path $env:RUNNER_TEMP 'mesa-hosted.7z'
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z' -OutFile $archive
+          if ((Get-FileHash $archive).Hash.ToLowerInvariant() -cne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') {throw 'Hosted Mesa checksum mismatch'}
+          & 7z x -y $archive ('-o'+(Join-Path $env:RUNNER_TEMP 'wallpaper-mesa'))
+          if ($LASTEXITCODE -ne 0) {throw 'Hosted Mesa extraction failed'}
+      - name: Render all native scenes and verify panorama pixels
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true'
+        id: wallpaper-render
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'wallpaper-mesa/x64/*.dll') wallpaper-evidence
+          $env:GALLIUM_DRIVER='llvmpipe'
+          $env:LIBGL_ALWAYS_SOFTWARE='true'
+          & ./wallpaper-evidence/wallpaper-renderer.exe wallpaper-evidence 2>&1 | Tee-Object wallpaper-evidence/renderer.log
+          if ($LASTEXITCODE -ne 0) {throw 'Native scene/panorama verification failed'}
+          ./tools/stage-wallpaper-assets.ps1 -Destination wallpaper-evidence
+      - name: Record exact renderer verification origin
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true' && steps.wallpaper-render.outcome == 'success'
+        shell: pwsh
+        run: |
+          @{passed=$true;commit='${{ github.sha }}';run='${{ github.run_id }}';key='${{ steps.wallpaper-cache.outputs.cache-primary-key }}';mesaSha256='64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'} | ConvertTo-Json | Set-Content wallpaper-evidence/verification-origin.json -Encoding utf8
+      - name: Retain exact successful renderer evidence
+        if: steps.wallpaper-cache.outputs.cache-hit != 'true' && steps.wallpaper-render.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            wallpaper-evidence/wallpaper
+            wallpaper-evidence/*.txt
+            wallpaper-evidence/*.log
+            wallpaper-evidence/*.png
+            wallpaper-evidence/verification-origin.json
+          key: ${{ steps.wallpaper-cache.outputs.cache-primary-key }}
+      - name: Identify reused renderer evidence
+        if: steps.wallpaper-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $origin=Get-Content wallpaper-evidence/verification-origin.json -Raw | ConvertFrom-Json
+          if(!$origin.passed -or $origin.key -cne '${{ steps.wallpaper-cache.outputs.cache-primary-key }}'){throw 'Renderer verification cache identity mismatch'}
+          @{currentCommit='${{ github.sha }}';currentRun='${{ github.run_id }}';origin=$origin} | ConvertTo-Json -Depth 4 | Set-Content wallpaper-evidence/verification-reused.json -Encoding utf8
+          Write-Host "Reusing unchanged renderer inputs verified by run $($origin.run), commit $($origin.commit). Exact candidate native integration still runs."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-wallpaper-assets
+          path: wallpaper-evidence/wallpaper/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wallpaper-reengineering-evidence
+          path: |
+            wallpaper-evidence/*.txt
+            wallpaper-evidence/*.log
+            wallpaper-evidence/*.png
+            wallpaper-evidence/verification-*.json
+          retention-days: 30
+  build-rust:
+    if: github.ref_type != 'tag' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/codex/fluidwin-native-base-v1.0.3' && github.ref != 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' && github.ref != 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '1'
+      CARGO_PROFILE_RELEASE_STRIP: 'none'
     defaults:
       run:
         shell: pwsh
@@ -20,15 +361,178 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Build Rust native app
+      - name: Restore hosted Rust dependency/build cache
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-tlauncher-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-tlauncher-v1-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Compile native app and fixtures on hosted runner
+        id: native-compile
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           rustup toolchain install stable --profile minimal
           rustup default stable
+          cargo test --release --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify original standalone volume feedback without audio changes
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          git rev-parse HEAD | Set-Content (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-source.txt')
+          cargo test --release dock::volume_osd::tests::native_volume_osd_displays_confirmed_values_without_audio_or_input -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-osd.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::battery_notices::tests::native_power_subscriptions_release_without_power_policy_writes -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-osd.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::headphone_notices::tests::native_endpoint_events_release_and_refuse_stale_notice_delivery -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-osd.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify original static snapshots and bounded hung-source ownership
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          $staticFailed = $false
+          foreach ($fixture in 'native_static_photos_keep_original_pixels_and_reject_unsafe_sources','native_static_print_timeout_keeps_one_job_until_native_completion') {
+            cargo test --release "dock::stage_capture_lab::$fixture" -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-static.log') -Append
+            if ($LASTEXITCODE -ne 0) { $staticFailed = $true }
+          }
+          if ($staticFailed) { exit 1 }
+
+      - name: Upload early native diagnostics before the full regression suite
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-static-osd-early
+          path: |
+            ${{ runner.temp }}/stage-fixture-evidence/early-*.log
+            ${{ runner.temp }}/stage-fixture-evidence/early-source.txt
+            ${{ runner.temp }}/stage-fixture-evidence/static-*.png
+            ${{ runner.temp }}/stage-fixture-evidence/volume-osd-*.png
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Verify original illustrated weather and safe native fallback
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          git rev-parse HEAD | Set-Content (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-weather-source.txt')
+          $weatherFailed = $false
+          foreach ($fixture in @('dock::forecast_card::tests::native_original_weather_card_keeps_background_and_renders_all_glyphs','dock::control_center::tests::native_forecast_failure_repaints_glass_and_revokes_old_access_actions','dock::weather_panel::tests::native_shared_forecast_panel_keeps_city_generation_and_releases_subscription','dock::weather_city::tests::native_city_picker_clears_stale_rows_routes_keyboard_and_cancels_delivery')) {
+            cargo test --release $fixture -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-weather.log') -Append
+            if ($LASTEXITCODE -ne 0) { $weatherFailed = $true }
+          }
+          if ($weatherFailed) { exit 1 }
+
+      - name: Upload illustrated weather evidence before full regression
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-weather-early
+          path: |
+            ${{ runner.temp }}/stage-fixture-evidence/early-weather*.log
+            ${{ runner.temp }}/stage-fixture-evidence/early-weather-source.txt
+            ${{ runner.temp }}/stage-fixture-evidence/forecast-card-*.png
+            ${{ runner.temp }}/stage-fixture-evidence/weather-*.png
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Verify private animated cursor backups without system cursor writes
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::cursor_recovery_lab::native_cursor_recovery_rejects_lossy_animation_and_verifies_file_reload -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'cursor-recovery-lab.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify original volume-key routing without audio or input changes
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::volume_keys::tests::native_volume_key_queue_serializes_repeats_cancellation_failure_and_teardown -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'volume-keys.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload early cursor and volume-key diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-input-early
+          path: |
+            ${{ runner.temp }}/stage-fixture-evidence/early-source.txt
+            ${{ runner.temp }}/stage-fixture-evidence/cursor-recovery-lab.log
+            ${{ runner.temp }}/stage-fixture-evidence/volume-keys.log
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Verify original two-line News rows and native fallback
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          git rev-parse HEAD | Set-Content (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-news-source.txt')
+          $newsFailed = $false
+          foreach ($fixture in 'dock::news_card::tests::native_news_rows_wrap_two_lines_preserve_glass_and_timestamp','dock::control_center::tests::native_news_failure_releases_canvas_and_preserves_accessible_list','dock::news::tests::native_news_panel_rejects_stale_actions_and_closed_results','dock::weather_panel::tests::native_combined_widgets_keep_forecast_news_actions_and_lifetime') {
+            cargo test --release $fixture -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-news.log') -Append
+            if ($LASTEXITCODE -ne 0) { $newsFailed = $true }
+          }
+          if ($newsFailed) { exit 1 }
+
+      - name: Upload original News evidence before full regression
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-news-early
+          path: |
+            ${{ runner.temp }}/stage-fixture-evidence/early-news-source.txt
+            ${{ runner.temp }}/stage-fixture-evidence/early-news.log
+            ${{ runner.temp }}/stage-fixture-evidence/news-*.png
+            ${{ runner.temp }}/stage-fixture-evidence/widgets-*.png
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Capture actual minimize and restore handoffs with both Guardian roles
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          git rev-parse HEAD | Set-Content (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-handoff-source.txt')
+          cargo test --release dock::stage_capture_lab::native_minimize_restore_handoff_exports_source_mesh_and_screen -- --ignored --exact --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath (Join-Path $env:TUANPC_DESK_STAGE_EVIDENCE 'early-handoff.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload first-to-final minimize and restore evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-handoff-early
+          path: |
+            ${{ runner.temp }}/stage-fixture-evidence/early-handoff-source.txt
+            ${{ runner.temp }}/stage-fixture-evidence/early-handoff.log
+            ${{ runner.temp }}/stage-fixture-evidence/handoff-*.png
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Build Rust native app
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo test --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $parseErrors = $null; $tokens = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/owner-resource-diagnostics.ps1),[ref]$tokens,[ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/prepare-owner-uat.ps1),[ref]$tokens,[ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/retrieve-fluidwin-reference-evidence.ps1),[ref]$tokens,[ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           cargo test --release dock::motion::tests::live_speed_reaches_both_ui_threads_without_restarting_active_tweens -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -50,6 +554,10 @@ jobs:
           cargo test --release dock::appbar::tests::native_keeps_dock_when_stage_changes_edges_and_rebinds -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::runtime::tests::native_display_targets_filter_hwnds_and_keep_other_module -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::runtime::tests::native_four_edge_dock_keeps_top_popups_inside_the_display -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::follow_display::tests::native_follow_transfers_one_hwnd_and_preserves_stage -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::runtime::tests::native_startup_never_synchronously_reads_own_settings_title -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -78,7 +586,15 @@ jobs:
           $env:TUANPC_DESK_CALENDAR_EVIDENCE = Join-Path $env:RUNNER_TEMP "calendar-evidence"
           cargo test --release dock::calendar::tests::native_calendar_navigates_and_presents_light_dark_months -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::calendar::tests::native_windows_calendars_preserve_navigation_locale_and_today -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::taskbar_guard::tests::native_visibility_request_hides_a_window_without_moving_it -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::window_lease::native_lease_restores_style_and_respects_existing_layered_windows -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::window_lease::native_crash_recovers_foreign_window_without_owner_memory -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::taskbar_guard::tests::native_detached_guardian_recovers_after_tree_exit_and_ui_hang -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:TUANPC_DESK_START_EVIDENCE = Join-Path $env:RUNNER_TEMP "start-native.png"
           cargo test --release launcher::start::tests::native_panel_search_keyboard_and_anchor_are_independent_of_spotlight -- --ignored --exact --nocapture --test-threads=1
@@ -98,16 +614,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::stage_capture_lab::native_scale_proxy_owned_source_100_cycles -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_fluidwin_genie_presented_pixels -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_fluidwin_gpu_capture_full_resolution -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_gpu_color_perimeters_across_first_reverse_and_cancel_poses -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release shell_gpu::native_shell_graphics_shares_the_device_across_ui_and_capture_threads -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::stage_capture_lab::native_scale_production_owned_external_windows -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_guarded_motion_with_windows_animations_enabled -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_guarded_motion_in_compatibility_mode -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:TUANPC_DESK_TYPE_EVIDENCE = Join-Path $env:RUNNER_TEMP "typography-evidence"
           cargo test --release native_text::tests::grayscale_typography_sheet_at_96_120_144 -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::win_key::tests::native_hook_thread_installs_and_unhooks_without_synthetic_keys -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::shell_menu::native_imported_menu_selects_nested_shell_command -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::jump_list::native_original_parser_preserves_tasks_and_menu_dispatch -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::folder_stack::native_original_stack_reads_navigates_and_releases -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::command_pin::tests::native_shell_launch_passes_arguments_and_working_directory -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release dock::utilities::tests::native_on_demand_provider_completes_without_an_assumed_device -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::audio_mixer::native_panel_reads_devices_and_releases_worker_without_audio_writes -- --ignored --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($attempt in 1..3) {
             cargo test --release dock::workspaces::tests::native_stage_switch_restores_placement_and_ignores_unmanaged_windows -- --ignored --exact --nocapture --test-threads=1
@@ -142,6 +678,138 @@ jobs:
           ./tests/dock-fixture-native.ps1
           ./tests/cooperative-tray-poc.ps1 -Exe (Resolve-Path target/release/TLauncher.exe).Path
 
+      - name: Verify independent native utilities even when a motion fixture fails
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --release dock::app_previews::native_original_previews_select_close_reconcile_and_release -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::comfort::native_original_awake_and_countdown_expire_and_release -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::recycle_bin::native_recycle_target_rejects_unrelated_drops_and_releases -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::media::native_media_panel_reads_and_releases_without_playback_commands -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::overview::native_original_overview_selects_cancels_and_releases -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::audio_mixer::native_panel_reads_devices_and_releases_worker_without_audio_writes -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify independent desktop cascade and geometry commands
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          $fixtureFailed = $false
+          foreach ($fixture in 'native_guarded_desktop_cascade','native_guarded_geometry_commands','native_original_snap_layout') {
+            cargo test --release "dock::stage_capture_lab::$fixture" -- --ignored --exact --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { $fixtureFailed = $true }
+          }
+          if ($fixtureFailed) { exit 1 }
+
+      - name: Verify maximized native drag handoff and live Jelly recovery
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::stage_capture_lab::native_guarded_jelly_native_restore -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify read-only radio provider and mutation refusal boundaries
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::radios::tests::native_read_only_radios_release_without_an_assumed_adapter -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::brightness::tests::native_brightness_read_releases_physical_handles -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Spotlight Shell menu without invoking uninstall
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          cargo test --release launcher::app_menu::tests::native_app_menu_enumerates_and_releases_without_uninstalling -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify File Shelf Shell references without performing file operations
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::shelf::native::tests::native_shelf_holds_references_and_releases_drop_registration -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::control_center::tests::native_shelf_grid_pages_all_references_and_releases_images -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify read-only microphone and webcam activity without recording
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::sensors::tests::native_read_only_activity_releases_and_refuses_closed_delivery -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify on-demand notification history without dismissing notifications
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::notifications::tests::native_notification_history_reads_on_demand_and_rejects_stale_actions -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::notification_access::tests::native_access_preflight_retains_exact_status_without_consent -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::capture_access::tests::native_reentrant_completion_preserves_new_request_and_poll_timer -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify own UI corners and refuse foreign DWM changes
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          cargo test --release dock::corners::tests::native_owned_corner_masks_regions_and_foreign_refusal -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify original settings catalog in both Spotlight modes
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_SPOTLIGHT_EVIDENCE = Join-Path $env:RUNNER_TEMP 'spotlight-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_SPOTLIGHT_EVIDENCE | Out-Null
+          cargo test --release launcher::fullscreen::native_tests::native_original_settings_pages_reach_both_spotlight_modes_without_launching_windows -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compare live capture source textures with actual screen perimeters
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::stage_capture_lab::native_live_capture_texture_and_screen_perimeters -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Guardian cancellation while a foreign style begin is pending
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          cargo test --release dock::window_lease::native_pending_style_begin_keeps_journal_until_worker_acknowledges -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::window_lease::native_old_lease_drop_cannot_revoke_a_replacement_journal -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify topmost leases preserve original styles and layered alpha
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release dock::window_lease::native_topmost_lease_preserves_original_state_and_restores_only_its_bit -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release dock::stage_capture_lab::native_guarded_topmost_commands -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify original Spotlight wave shader and scoped shared GPU lifetime
+        if: ${{ !cancelled() && steps.native-compile.outcome == 'success' }}
+        # Original shader on synthetic content only; no personal screen export.
+        run: |
+          $env:TUANPC_DESK_STAGE_EVIDENCE = Join-Path $env:RUNNER_TEMP 'stage-fixture-evidence'
+          New-Item -ItemType Directory -Force -Path $env:TUANPC_DESK_STAGE_EVIDENCE | Out-Null
+          cargo test --release launcher::wave::native_original_wave_renders_perimeters_and_releases_shared_resources -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release launcher::wave::native_wave_follows_both_spotlight_modes_and_stops_on_disable -- --ignored --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package Rust native build
         run: |
           $short = '${{ github.sha }}'.Substring(0, 7)
@@ -166,9 +834,11 @@ jobs:
           foreach ($file in 'README.md','CHANGELOG.md','LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','TRADEMARKS.md') {
             if (Test-Path $file) { Copy-Item $file $dir }
           }
+          Copy-Item third_party\fluidwin\LICENSE "$dir\FLUIDWIN-LICENSE.txt"
           Copy-Item README-rust.md "$dir\README-rust.md"
           if ($env:GITHUB_REF_TYPE -ne 'tag') {
             Copy-Item tools\owner-uat.ps1 "$dir\owner-uat.ps1"
+            Copy-Item docs\TLAUNCHER_1.0.3_UAT_REPORT.md "$dir\UAT-1.0.3.md"
             Copy-Item docs\unified-spotlight.md "$dir\UAT-SPOTLIGHT.md"
             Copy-Item docs\TLAUNCHER_RESOURCE_OPTIMIZATION_REPORT.md "$dir\UAT-RESOURCE.md"
             Copy-Item tools\owner-resource-diagnostics.ps1 "$dir\owner-resource-diagnostics.ps1"
@@ -205,7 +875,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -ne 'tag') {
             @"
           TLauncher Windows TEST candidate.
-          Start only with the TLauncher 1.0.2 TEST Desktop shortcut configured for this verified package.
+          Start only with the TLauncher $version TEST Desktop shortcut configured for this verified package.
           Do not run TLauncher.exe directly: the shortcut selects the isolated TEST profile.
           Exit TLauncher from its menu and leave the launcher window open until production is restored.
           "@ | Set-Content "$dir\DOC-TRUOC.txt" -Encoding utf8
@@ -225,6 +895,14 @@ jobs:
             Cargo.lock
           retention-days: 14
 
+      - name: Upload hosted native crash symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-crash-symbols
+          path: target/release/build/**/out/native-symbols.map
+          retention-days: 14
+          if-no-files-found: warn
       - name: Upload native visual fixture evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -232,6 +910,8 @@ jobs:
           name: native-visual-fixtures
           path: |
             ${{ runner.temp }}/stage-fixture-evidence/*.png
+            ${{ runner.temp }}/stage-fixture-evidence/native-fault-*.txt
+            ${{ runner.temp }}/stage-fixture-evidence/native-fault-*.dmp
             ${{ runner.temp }}/stage-fixture-evidence/stage-wgc-result.txt
             ${{ runner.temp }}/stage-fixture-evidence/stage-external-fixture-result.txt
             ${{ runner.temp }}/start-native*.png
@@ -240,3 +920,13 @@ jobs:
             ${{ runner.temp }}/calendar-evidence/*.png
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save hosted build cache for subsequent internal fixes
+        if: always() && !cancelled() && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-tlauncher-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}

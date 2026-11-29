@@ -9,13 +9,13 @@ use super::{
 use std::{
     collections::{HashMap, HashSet},
     ptr,
-    sync::mpsc,
+    sync::{mpsc,Arc},
 };
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
-use windows::{core::Interface,Win32::{Foundation::{HMODULE,HWND as WinHwnd,RECT as WinRect,POINT as WinPoint},Graphics::{
-    Direct3D::D3D_DRIVER_TYPE_HARDWARE,Direct3D11::*,DirectComposition::*,Dxgi::{IDXGIDevice,IDXGISurface,Common::*},
+use windows::{core::Interface,Win32::{Foundation::{HWND as WinHwnd,RECT as WinRect,POINT as WinPoint},Graphics::{
+    Direct3D11::*,DirectComposition::*,Dxgi::{IDXGISurface,Common::*},
 }}};
 
 const CLASS: &str = "TLauncherSpotlightLibrary";
@@ -225,7 +225,7 @@ impl Drop for NativeBackdrop{
 // it does not request app paints or resize either HWND on animation frames.
 struct Foreground {
     comp:IDCompositionDevice,
-    ctx:ID3D11DeviceContext,
+    gpu:Arc<crate::shell_gpu::ShellGpu>,
     target:IDCompositionTarget,
     visual:IDCompositionVisual,
     scale:IDCompositionScaleTransform,
@@ -234,16 +234,13 @@ struct Foreground {
 }
 use crate::dock::motion::{self,Tween as Transition};
 
-struct ForegroundFactory{comp:IDCompositionDevice,ctx:ID3D11DeviceContext}
+struct ForegroundFactory{comp:IDCompositionDevice,gpu:Arc<crate::shell_gpu::ShellGpu>}
 thread_local!{static FOREGROUND_FACTORY:RefCell<Option<ForegroundFactory>>=const{RefCell::new(None)};}
 impl ForegroundFactory{
     unsafe fn new()->windows::core::Result<Self>{
-        let mut dev=None;let mut ctx=None;
-        D3D11CreateDevice(None,D3D_DRIVER_TYPE_HARDWARE,HMODULE::default(),D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,D3D11_SDK_VERSION,Some(&mut dev),None,Some(&mut ctx))?;
-        let dxgi:IDXGIDevice=dev.expect("D3D device").cast()?;
-        let comp:IDCompositionDevice=DCompositionCreateDevice(&dxgi)?;
-        Ok(Self{comp,ctx:ctx.expect("D3D immediate context")})
+        let gpu=crate::shell_gpu::ShellGpu::acquire()?;
+        let comp=gpu.composition()?;
+        Ok(Self{comp,gpu})
     }
 }
 pub(super) fn reset_graphics_factories(){
@@ -252,11 +249,11 @@ pub(super) fn reset_graphics_factories(){
 }
 impl Foreground {
     unsafe fn new(hwnd:HWND)->windows::core::Result<Self>{
-        let (comp,ctx)=FOREGROUND_FACTORY.with(|slot|->windows::core::Result<_>{
+        let (comp,gpu)=FOREGROUND_FACTORY.with(|slot|->windows::core::Result<_>{
             let mut slot=slot.borrow_mut();
-            if slot.is_none(){*slot=Some(ForegroundFactory::new()?);}
+            if slot.as_ref().is_none_or(|f|f.gpu.device.GetDeviceRemovedReason().is_err()){*slot=Some(ForegroundFactory::new()?);}
             let factory=slot.as_ref().unwrap();
-            Ok((factory.comp.clone(),factory.ctx.clone()))
+            Ok((factory.comp.clone(),factory.gpu.clone()))
         })?;
         // The native EDIT remains interactive below this visual. Its GDI
         // output is supplied by draw_live_edit, so the child must not clip it.
@@ -266,7 +263,7 @@ impl Foreground {
         let effect=comp.CreateEffectGroup()?;
         target.SetRoot(&visual)?;
         comp.Commit()?;
-        Ok(Self{comp,ctx,target,visual,scale,effect,surface:None})
+        Ok(Self{comp,gpu,target,visual,scale,effect,surface:None})
     }
     unsafe fn upload(&mut self,frame:&Frame,area:RECT)->windows::core::Result<()>{
         let (w,h)=(frame.w,frame.h);
@@ -287,7 +284,7 @@ impl Foreground {
             let bounds=D3D11_BOX{left:offset.x as u32,top:offset.y as u32,front:0,
                 right:(offset.x+clip.right-clip.left) as u32,bottom:(offset.y+clip.bottom-clip.top) as u32,back:1};
             let source=frame.bits.add(((clip.top as usize*w as usize+clip.left as usize)*4) as usize);
-            self.ctx.UpdateSubresource(&subresource,0,Some(&bounds),source.cast(),w as u32*4,0);
+            self.gpu.context().UpdateSubresource(&subresource,0,Some(&bounds),source.cast(),w as u32*4,0);
             Ok(())
         })();
         let result=surface.EndDraw();
@@ -335,7 +332,7 @@ impl Drop for Foreground{
         let _=self.visual.SetEffect(None::<&IDCompositionEffect>);
         let _=self.target.SetRoot(None::<&IDCompositionVisual>);
         self.surface.take();
-        let _=self.comp.Commit();self.ctx.ClearState();self.ctx.Flush();
+        let _=self.comp.Commit();
     }}
 }
 
@@ -359,8 +356,8 @@ impl Category {
         match self {
             Self::All => true,
             Self::Apps => app_entry(e),
-            Self::Files => matches!(e.kind, "File" | "Web shortcut"),
-            Self::System => e.kind == "System",
+            Self::Files => matches!(e.kind, "File" | "Web shortcut") || super::index::is_indexed(e),
+            Self::System => e.kind == "System"||super::settings_pages::is_entry(e),
         }
     }
 }
@@ -723,6 +720,10 @@ impl SearchWork {
         let browsing = query.is_empty();
         if !browsing || category == Category::System {
             source.extend(system_items());
+            super::settings_pages::extend(&mut source);
+        }
+        if !browsing && !hidden && folder==0 && matches!(category,Category::All|Category::Files){
+            source.extend(super::index::search(&query));
         }
         let mut previews: HashMap<u64, Vec<PathBuf>> = HashMap::new();
         if browsing && folder == 0 && !hidden {
@@ -760,7 +761,7 @@ impl SearchWork {
                 let rank = if browsing {
                     0
                 } else {
-                    catalog::search_rank(&e.name, &query)?
+                    catalog::search_rank(&e.name, &query).or_else(||super::settings_pages::rank(&e,&query)).or_else(||super::index::is_indexed(&e).then_some(3))?
                 };
                 Some((rank, (TileKey::App(id), e)))
             })
@@ -782,7 +783,7 @@ impl SearchWork {
                 )
             }));
         }
-        let sorted = if browsing {
+        let mut sorted = if browsing {
             let mut items = found.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
             lib.ordered(&mut items, favorites);
             items
@@ -790,6 +791,12 @@ impl SearchWork {
             found.sort_by_key(|(rank, (_, e))| (*rank, !app_entry(e)));
             found.into_iter().take(100).map(|(_, t)| t).collect()
         };
+        if !hidden && folder==0 && matches!(category,Category::All|Category::System) {
+            if let Some(result)=super::calculator::entry(&query){
+                sorted.insert(0,(TileKey::App("spotlight-calculation".into()),result));
+                sorted.truncate(100);
+            }
+        }
         let mut seen = HashSet::new();
         sorted
             .into_iter()
@@ -811,25 +818,38 @@ impl SearchWork {
 }
 
 type SearchReply = (u64, Vec<Tile>);
-fn search_async(gen: u64, job: SearchWork) -> Option<mpsc::Receiver<SearchReply>> {
-    type Task = (u64, SearchWork, mpsc::Sender<SearchReply>);
-    static QUEUE: std::sync::OnceLock<Option<mpsc::SyncSender<Task>>> = std::sync::OnceLock::new();
-    let queue = QUEUE
+enum SearchTask {
+    Full(u64, SearchWork, mpsc::Sender<SearchReply>),
+    Compact(String, mpsc::Sender<Vec<Entry>>),
+}
+fn search_queue() -> Option<&'static mpsc::SyncSender<SearchTask>> {
+    static QUEUE: std::sync::OnceLock<Option<mpsc::SyncSender<SearchTask>>> = std::sync::OnceLock::new();
+    QUEUE
         .get_or_init(|| {
-            let (tx, rx) = mpsc::sync_channel::<Task>(1);
+            let (tx, rx) = mpsc::sync_channel::<SearchTask>(1);
             std::thread::Builder::new()
                 .name("tlauncher-spotlight-search".into())
                 .spawn(move || {
-                    while let Ok((generation, job, reply)) = rx.recv() {
-                        let _ = reply.send((generation, job.rows()));
+                    while let Ok(task) = rx.recv() {
+                        match task {
+                            SearchTask::Full(generation,job,reply)=>{let _=reply.send((generation,job.rows()));}
+                            SearchTask::Compact(query,reply)=>{let _=reply.send(super::index::search(&query));}
+                        }
                     }
                 })
                 .ok()?;
             Some(tx)
         })
-        .as_ref()?;
+        .as_ref()
+}
+fn search_async(gen: u64, job: SearchWork) -> Option<mpsc::Receiver<SearchReply>> {
     let (tx, rx) = mpsc::channel();
-    queue.try_send((gen, job, tx)).ok()?;
+    search_queue()?.try_send(SearchTask::Full(gen,job,tx)).ok()?;
+    Some(rx)
+}
+pub(super) fn search_index_async(query: String) -> Option<mpsc::Receiver<Vec<Entry>>> {
+    let (tx, rx) = mpsc::channel();
+    search_queue()?.try_send(SearchTask::Compact(query,tx)).ok()?;
     Some(rx)
 }
 
@@ -931,14 +951,14 @@ fn controls(p:&Panel)->Vec<(Hit,RECT,&'static str)>{
     out
 }
 
-fn words<'a>(vi:&'a str,en:&'a str,zh:&'a str)->&'a str {
-    LOCALE.with(|lang|match lang.get(){0=>vi,2=>zh,_=>en})
+pub(super) fn words<'a>(vi:&'a str,en:&'a str,zh:&'a str)->&'a str {
+    match LOCALE.load(std::sync::atomic::Ordering::Relaxed){0=>vi,2=>zh,_=>en}
 }
 fn words_set<const N:usize>(vi:[&'static str;N],en:[&'static str;N],zh:[&'static str;N])->[&'static str;N]{
-    LOCALE.with(|lang|match lang.get(){0=>vi,2=>zh,_=>en})
+    match LOCALE.load(std::sync::atomic::Ordering::Relaxed){0=>vi,2=>zh,_=>en}
 }
-thread_local!{static LOCALE:Cell<u8>=const{Cell::new(0)};}
-pub(super) fn locale(value:&str){LOCALE.set(match value{"vi"=>0,"zh-CN"=>2,_=>1});}
+static LOCALE:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
+pub(super) fn locale(value:&str){LOCALE.store(match value{"vi"=>0,"zh-CN"=>2,_=>1},std::sync::atomic::Ordering::Relaxed);}
 
 fn hit_at(p: &Panel, point: POINT) -> Option<Hit> {
     let point=if let Some(t)=p.transition{
@@ -1292,20 +1312,21 @@ unsafe fn render_full(hwnd: HWND, dc: HDC, dirty: RECT) {
             .enumerate()
             .filter_map(|(i, t)| {
                 let r = grid.tiles(i);
-                let key = request_icon(p, t.entry.path.clone(), grid.icon);
+                let key = if t.entry.kind==super::calculator::KIND||super::settings_pages::is_entry(&t.entry){None}
+                    else{Some(request_icon(p,t.entry.path.clone(),grid.icon))};
                 let preview_keys: Vec<_> = t
                     .preview
                     .iter()
                     .map(|path| request_icon(p, path.clone(), grid.icon / 3))
                     .collect();
                 if !intersects(r,dirty) { return None; }
-                let icon = p.icons.get(&key).cloned().flatten();
+                let icon = key.as_ref().and_then(|k|p.icons.get(k)).cloned().flatten();
                 let preview=preview_keys.iter().map(|k|p.icons.get(k).cloned().flatten()).collect();
                 Some((i + start,(t, r, icon, preview, p.keyboard && p.selected == i + start)))
             })
             .collect::<Vec<(usize,PaintTile)>>();
         if p.pending.is_empty()&&p.page+1<count_pages(p){
-            let next=p.tiles.iter().skip(start+grid.capacity()).take(8).map(|t|t.entry.path.clone()).collect::<Vec<_>>();
+            let next=p.tiles.iter().skip(start+grid.capacity()).take(8).filter(|t|t.entry.kind!=super::calculator::KIND&&!super::settings_pages::is_entry(&t.entry)).map(|t|t.entry.path.clone()).collect::<Vec<_>>();
             for path in next{request_icon(p,path,grid.icon);}
         }
         let heading = LIBRARY.with(|l| {
@@ -1445,6 +1466,8 @@ unsafe fn render_full(hwnd: HWND, dc: HDC, dirty: RECT) {
                 );
                 let letter = if t.entry.kind == "Folder" {
                     "▦".into()
+                } else if super::settings_pages::is_entry(&t.entry){
+                    "⚙".into()
                 } else {
                     t.entry.name.chars().take(1).collect::<String>()
                 };
@@ -1789,6 +1812,7 @@ pub(super) fn dismiss(restore: bool) {
     let Some(mut p) = PANEL.with(|s| s.borrow_mut().take()) else {
         return;
     };
+    super::wave::close(p.hwnd);
     unsafe {
         if GetCapture() == p.hwnd {
             ReleaseCapture();
@@ -1833,6 +1857,7 @@ fn start_transition(hwnd:HWND,open:bool)->bool{
         Some(t)
     });
     if let Some(t)=transition{
+        if open{super::wave::resume(hwnd);}else{super::wave::close(hwnd);}
         if unsafe{SetTimer(hwnd,TRANSITION_TIMER,t.duration+20,None)}==0{settle_transition(hwnd);}
         true
     }else{false}
@@ -1876,6 +1901,7 @@ pub(super) fn compact_query() -> Option<(POINT, String, HWND)> {
 }
 
 fn safe_launch(entry: &Entry) -> bool {
+    if entry.kind==super::settings_pages::KIND{return super::settings_pages::allowed(&entry.path);}
     if entry.kind == "Folder" {
         return false;
     }
@@ -1900,6 +1926,11 @@ fn safe_launch(entry: &Entry) -> bool {
 }
 
 unsafe fn open_entry(hwnd: HWND, entry: &Entry, elevated: bool) {
+    if entry.kind==super::calculator::KIND{
+        if super::calculator::copy(hwnd,entry){dismiss(true);}
+        else{show_error(hwnd,super::calculator::copy_error());}
+        return;
+    }
     if !safe_launch(entry) {
         show_error(hwnd, "Mục này không có đường dẫn mở hợp lệ.");
         return;
@@ -2245,6 +2276,12 @@ unsafe fn tile_menu(hwnd: HWND, i: usize, point: POINT) {
         return;
     };
     let entry = tile.entry;
+    if entry.kind==super::calculator::KIND{
+        if menu(hwnd,point,&[words("Sao chép kết quả","Copy result","复制结果")])==1{
+            open_entry(hwnd,&entry,false);
+        }
+        return;
+    }
     if !app_entry(&entry) {
         if menu(hwnd, point, &["Mở"]) == 1 {
             open_entry(hwnd, &entry, false);
@@ -2299,6 +2336,7 @@ unsafe fn tile_menu(hwnd: HWND, i: usize, point: POINT) {
     if manual {
         options.push((10, "Bỏ mục tự thêm (giữ tệp gốc)"));
     }
+    if super::app_menu::available(&entry){options.push((11,words("Lệnh ứng dụng Windows…","Windows app commands…","Windows 应用命令…")));}
     let labels = options.iter().map(|(_, l)| *l).collect::<Vec<_>>();
     let action = menu(hwnd, point, &labels)
         .checked_sub(1)
@@ -2344,6 +2382,7 @@ unsafe fn tile_menu(hwnd: HWND, i: usize, point: POINT) {
             l.remove_manual(&id);
             Ok(())
         }),
+        11=>{MODAL.set(true);super::app_menu::show(hwnd,point,&entry);MODAL.set(false);},
         _ => {}
     }
 }
@@ -3084,6 +3123,9 @@ fn open_native(point: POINT, query: String, prior: HWND, manage: bool, activate:
             if !ready{let _=n.foreground.settle();n.backdrop.settle();}
             (ready,Some((n.backdrop.hwnd,p.bounds)))
         });
+        if activate{let mut area:RECT=std::mem::zeroed();if GetWindowRect(hwnd,&mut area)!=0{
+            super::wave::open(hwnd,point,POINT{x:area.left+(area.right-area.left)/2,y:area.top+px(66,windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd))});
+        }}
         if let Some((bg,r))=backdrop{
             SetWindowPos(bg,hwnd,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);
         }
@@ -3183,6 +3225,17 @@ mod tests {
         assert!(Category::Files.accepts(&entry("Web shortcut")));
         assert!(Category::System.accepts(&entry("System")));
         assert!(!Category::System.accepts(&entry("Application")));
+    }
+    #[test]fn original_settings_pages_use_both_search_rank_and_existing_category_boundaries(){
+        let pages=super::settings_pages::entries();
+        let compact=super::filter(&pages,"do phan giai",&History::default());
+        assert!(compact.iter().any(|&i|pages[i].path==Path::new("ms-settings:display")));
+        let rows=|category,query:&str|SearchWork{source:Vec::new(),lib:Library::default(),query:query.into(),category,folder:0,hidden:false,favorites:false}.rows();
+        assert!(rows(Category::All,"microphone").iter().any(|t|t.entry.path==Path::new("ms-settings:sound")));
+        assert!(rows(Category::System,"").iter().any(|t|t.entry.path==Path::new(super::settings_pages::OWN)));
+        assert!(!rows(Category::Apps,"microphone").iter().any(|t|super::settings_pages::is_entry(&t.entry)));
+        assert!(!rows(Category::Files,"microphone").iter().any(|t|super::settings_pages::is_entry(&t.entry)));
+        for mut page in pages{assert!(safe_launch(&page));page.path="ms-settings:unknown".into();assert!(!safe_launch(&page));}
     }
 }
 

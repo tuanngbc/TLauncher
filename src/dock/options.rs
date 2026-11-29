@@ -76,13 +76,13 @@ fn persistent_group(key:&str)->bool{
 
 /// Output placement is independent of the application model's window scope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DisplayMode { #[default] All, Primary, Selected, Custom }
+pub enum DisplayMode { #[default] All, Primary, Selected, Custom, Follow }
 impl DisplayMode {
     pub fn key(self) -> &'static str {
-        match self { Self::All => "all", Self::Primary => "primary", Self::Selected => "selected", Self::Custom => "custom" }
+        match self { Self::All => "all", Self::Primary => "primary", Self::Selected => "selected", Self::Custom => "custom", Self::Follow=>"follow" }
     }
     pub fn parse(value: &str) -> Self {
-        match value { "primary" => Self::Primary, "selected" => Self::Selected, "custom" => Self::Custom, _ => Self::All }
+        match value { "primary" => Self::Primary, "selected" => Self::Selected, "custom" => Self::Custom, "follow"=>Self::Follow, _ => Self::All }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -114,7 +114,7 @@ impl DisplayTarget {
         let mut selected: Vec<_> = outputs.iter().enumerate().filter(|(_, (id, primary))| match self.mode {
             DisplayMode::All => true,
             DisplayMode::Primary => *primary,
-            DisplayMode::Selected => self.selected.as_deref() == Some(*id),
+            DisplayMode::Selected|DisplayMode::Follow => self.selected.as_deref() == Some(*id),
             DisplayMode::Custom => self.custom.iter().any(|s| s == *id),
         }).map(|(i, _)| i).collect();
         if selected.is_empty() && !outputs.is_empty() {
@@ -129,12 +129,25 @@ pub struct Options {
     pub enabled: bool,
     pub taskbar_default:bool,
     pub stage_enabled: bool,
+    pub stage_peek:bool,
+    pub stage_peek_delay:u32,
+    pub clipboard_history:bool,
+    pub clipboard_history_limit:u32,
     pub pinned: Vec<String>,
+    pub hidden_apps: Vec<String>,
     pub app_icons:crate::app_icons::Overrides,
     pub all_windows: bool,
     pub native_shell_buttons: bool,
     pub start_shortcut:bool,
     pub win_key_start:bool,
+    pub shell_context_menu:bool,
+    pub alt_tab_overview:bool,
+    pub volume_keys:bool,
+    pub snap_layouts:bool,
+    pub always_on_top:bool,
+    pub jelly_drag:bool,
+    pub news_source:u8,
+    pub weather_unit:u8,
     pub stage_side: String,
     pub dock_display: DisplayTarget,
     pub stage_display: DisplayTarget,
@@ -148,6 +161,10 @@ pub struct Options {
 }
 #[derive(Debug)]
 pub enum Edit {
+    FollowDisplay(String),
+    NewsSource(u8),
+    WeatherUnit(u8),
+    HideApp(String), ShowHiddenApp(Option<String>),
     Pin(String), Unpin(String), MovePin { path:String, anchor:String, after:bool }, AllWindows(bool), StageSide(String), DockEnabled(bool), StageEnabled(bool),
     StageStyle(String, StageStyle),
     StagePresentation(bool), StageCardHeight(u32), StageGroupHeight(String,u32),
@@ -159,6 +176,17 @@ pub enum Edit {
 impl Edit {
     pub fn apply(self, options: &mut Options) {
         match self {
+            Self::FollowDisplay(id)=>{if options.dock_display.mode==DisplayMode::Follow{if let Some(id)=display_id(&id){options.dock_display.selected=Some(id);}}},
+            Self::NewsSource(source)=>options.news_source=source.min(5),
+            Self::WeatherUnit(unit)=>options.weather_unit=unit.min(2),
+            Self::HideApp(path)=>{
+                if !path.is_empty()&&path.len()<=32760&&!path.chars().any(char::is_control)&&options.hidden_apps.len()<128
+                    &&!options.pinned.iter().any(|p|p.eq_ignore_ascii_case(&path))&&!options.hidden_apps.iter().any(|p|p.eq_ignore_ascii_case(&path)){
+                    options.hidden_apps.push(path);
+                }
+            },
+            Self::ShowHiddenApp(Some(path))=>options.hidden_apps.retain(|p|!p.eq_ignore_ascii_case(&path)),
+            Self::ShowHiddenApp(None)=>options.hidden_apps.clear(),
             Self::AppIcon{key,file}=>{
                 let Some(key)=crate::app_icons::normalized(&key)else{return;};
                 match file{
@@ -170,7 +198,7 @@ impl Edit {
                     _=>{}
                 }
             }
-            Self::Pin(path)=>{if options.pinned.len()<32 && !path.is_empty() && path.len()<=32760 && !path.contains('\0') && !options.pinned.iter().any(|p|p.eq_ignore_ascii_case(&path)){options.pinned.push(path);}}
+            Self::Pin(path)=>{if options.pinned.len()<32 && !path.is_empty() && path.len()<=32760 && !path.contains('\0') && !options.pinned.iter().any(|p|p.eq_ignore_ascii_case(&path)){options.hidden_apps.retain(|p|!p.eq_ignore_ascii_case(&path));options.pinned.push(path);}}
             Self::Unpin(path)=>options.pinned.retain(|p|!p.eq_ignore_ascii_case(&path)),
             Self::MovePin{path,anchor,after}=>{
                 if let (Some(from),Some(to))=(options.pinned.iter().position(|p|p.eq_ignore_ascii_case(&path)),
@@ -226,7 +254,7 @@ impl Edit {
 }
 impl Default for Options {
     fn default() -> Self {
-        Self { enabled: false, taskbar_default:true, stage_enabled: false, pinned: Vec::new(), app_icons:Default::default(), all_windows: false, native_shell_buttons:false, start_shortcut:false, win_key_start:false, stage_side: "left".into(), dock_display: DisplayTarget::default(), stage_display: DisplayTarget::default(), stage_styles: BTreeMap::new(), stage_perspective:true,stage_card_height:0,stage_card_overrides:BTreeMap::new(),appearance: Appearance::default(),utility_profiles:BTreeMap::new(),window_policies:BTreeMap::new() }
+        Self { enabled: false, taskbar_default:true, stage_enabled: false, stage_peek:false, stage_peek_delay:350,clipboard_history:false,clipboard_history_limit:20,pinned: Vec::new(), hidden_apps:Vec::new(), app_icons:Default::default(), all_windows: false, native_shell_buttons:false, start_shortcut:false, win_key_start:false, shell_context_menu:false, alt_tab_overview:false, volume_keys:false, snap_layouts:false, always_on_top:false, jelly_drag:false, news_source:0, weather_unit:0, stage_side: "left".into(), dock_display: DisplayTarget::default(), stage_display: DisplayTarget::default(), stage_styles: BTreeMap::new(), stage_perspective:true,stage_card_height:0,stage_card_overrides:BTreeMap::new(),appearance: Appearance::default(),utility_profiles:BTreeMap::new(),window_policies:BTreeMap::new() }
     }
 }
 impl Options {
@@ -236,9 +264,16 @@ impl Options {
             enabled: v["enabled"].as_bool().unwrap_or(false),
             taskbar_default:v["taskbarDefault"].as_bool().unwrap_or(true),
             stage_enabled: v["stageEnabled"].as_bool().unwrap_or(false),
+            stage_peek:v["stagePeek"].as_bool().unwrap_or(false),
+            stage_peek_delay:v["stagePeekDelay"].as_u64().unwrap_or(350).clamp(150,1200) as u32,
+            clipboard_history:v["clipboardHistory"].as_bool().unwrap_or(false),
+            clipboard_history_limit:v["clipboardHistoryLimit"].as_u64().unwrap_or(20).clamp(5,40) as u32,
             pinned: v["pinned"].as_array().map(|a| a.iter().filter_map(Value::as_str)
                 .filter(|s| !s.is_empty() && s.len() <= 32760 && !s.contains('\0'))
                 .filter(|s| seen.insert(s.to_lowercase())).take(32).map(str::to_owned).collect()).unwrap_or_default(),
+            hidden_apps:{let mut seen=HashSet::new();v["hiddenApps"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                .filter(|s|!s.is_empty()&&s.len()<=32760&&!s.chars().any(char::is_control))
+                .filter(|s|seen.insert(s.to_lowercase())).take(128).map(str::to_owned).collect()},
             app_icons:v["appIcons"].as_array().into_iter().flatten().filter_map(|entry|{
                 let key=crate::app_icons::normalized(entry["app"].as_str()?)?;
                 let file=entry["image"].as_str()?;
@@ -248,6 +283,14 @@ impl Options {
             native_shell_buttons:v["nativeShellButtons"].as_bool().unwrap_or(false),
             start_shortcut:v["startShortcut"].as_bool().unwrap_or(false),
             win_key_start:v["winKeyStart"].as_bool().unwrap_or(false),
+            shell_context_menu:v["shellContextMenu"].as_bool().unwrap_or(false),
+            alt_tab_overview:v["altTabOverview"].as_bool().unwrap_or(false),
+            volume_keys:v["volumeKeys"].as_bool().unwrap_or(false),
+            snap_layouts:v["snapLayouts"].as_bool().unwrap_or(false),
+            always_on_top:v["alwaysOnTop"].as_bool().unwrap_or(false),
+            jelly_drag:v["jellyDrag"].as_bool().unwrap_or(false),
+            news_source:v["newsSource"].as_u64().filter(|&n|n<=5).unwrap_or(0) as u8,
+            weather_unit:v["weatherUnit"].as_u64().filter(|&n|n<=2).unwrap_or(0) as u8,
             dock_display: DisplayTarget::from_json(&v["dockDisplay"]),
             stage_display: DisplayTarget::from_json(&v["stageDisplay"]),
             stage_perspective:v["stagePresentation"].as_str()!=Some("dwm"),
@@ -307,7 +350,12 @@ impl Options {
     }
     pub fn json(&self) -> Value {
         json!({"version":2,"enabled":self.enabled,"taskbarDefault":self.taskbar_default,"stageEnabled":self.stage_enabled,
-            "pinned":self.pinned,"allWindows":self.all_windows,"nativeShellButtons":self.native_shell_buttons,"startShortcut":self.start_shortcut,"winKeyStart":self.win_key_start,"stageSide":self.stage_side,
+            "stagePeek":self.stage_peek,"stagePeekDelay":self.stage_peek_delay,
+            "clipboardHistory":self.clipboard_history,"clipboardHistoryLimit":self.clipboard_history_limit,
+            "newsSource":self.news_source,
+            "weatherUnit":self.weather_unit,
+            "hiddenApps":self.hidden_apps,
+            "pinned":self.pinned,"allWindows":self.all_windows,"nativeShellButtons":self.native_shell_buttons,"startShortcut":self.start_shortcut,"winKeyStart":self.win_key_start,"shellContextMenu":self.shell_context_menu,"altTabOverview":self.alt_tab_overview,"volumeKeys":self.volume_keys,"snapLayouts":self.snap_layouts,"alwaysOnTop":self.always_on_top,"jellyDrag":self.jelly_drag,"stageSide":self.stage_side,
             "appIcons":self.app_icons.iter().map(|(app,image)|json!({"app":app,"image":image})).collect::<Vec<_>>(),
             "stagePresentation":if self.stage_perspective{"perspective"}else{"dwm"},"stageCardHeight":self.stage_card_height,"stageCardOverrides":self.stage_card_overrides,
             "dockDisplay":self.dock_display.json(),"stageDisplay":self.stage_display.json(),"appearance":self.appearance.json(),
@@ -395,6 +443,14 @@ mod tests {
         assert_eq!(custom.custom,vec!["other","portrait"]);
         assert_eq!(custom.outputs(normal),vec![1]);
         assert_eq!(custom.outputs([]),Vec::<usize>::new());
+        let mut follow=Options::from_json(&json!({"dockDisplay":{"mode":"follow","selected":"PORTRAIT"}}));
+        assert_eq!(follow.dock_display.outputs(normal),vec![1]);
+        assert_eq!(follow.dock_display.outputs([("landscape",true)]),vec![0]);
+        Edit::FollowDisplay("landscape".into()).apply(&mut follow);
+        assert_eq!(Options::from_json(&follow.json()).dock_display.outputs(normal),vec![0]);
+        follow.dock_display.mode=DisplayMode::All;
+        Edit::FollowDisplay("portrait".into()).apply(&mut follow);
+        assert_eq!(follow.dock_display.selected.as_deref(),Some("landscape"));
         assert_eq!(Options::migrate(&json!({"dock":{"allWindows":false}}),None).dock_display.outputs(normal),vec![0,1]);
     }
     #[test]

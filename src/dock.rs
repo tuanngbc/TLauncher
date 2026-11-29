@@ -21,6 +21,7 @@ pub(crate) mod glass;
 pub(crate) mod glass_menu;
 mod calendar;
 mod appearance;
+mod follow_display;
 mod geometry;
 pub(crate) mod motion;
 pub(crate) fn popup_motion_allowed()->bool{
@@ -37,10 +38,51 @@ mod stage_rail;
 mod stage_projection;
 mod stage_snapshot;
 mod window_effect;
-pub(crate) fn motion_diagnostics()->serde_json::Value{window_effect::diagnostics()}
+mod window_motion;
+mod window_geometry;
+mod snap_layout;
+mod radios;
+mod brightness;
+mod capture_access;
+mod topmost;
+mod show_desktop;
+mod jelly;
+mod shell_menu;
+mod window_lease;
+mod motion_guard;
+mod fluidwin_mesh;
+mod stage_peek;
+mod clipboard_history;
+pub(crate) fn motion_diagnostics()->serde_json::Value{let mut value=window_effect::diagnostics();value["geometry"]=window_geometry::diagnostics();value["captureAccess"]=capture_access::diagnostics();value["topmost"]=topmost::diagnostics();value}
 mod stage_capture_lab;
 pub(crate) fn stage_capture_diagnostic(path:&std::path::Path)->Result<(),String>{stage_capture_lab::inspect(path,true)}
 mod utilities;
+mod volume_osd;
+mod volume_keys;
+mod battery_notices;
+mod headphone_notices;
+mod audio_mixer;
+mod media;
+mod notifications;
+mod notification_access;
+mod permission_result;
+mod news;
+mod news_card;
+mod weather_panel;
+mod forecast_card;
+#[cfg(test)]mod cursor_recovery_lab;
+mod weather_city;
+pub(crate) mod corners;
+mod overview;
+mod jump_list;
+mod folder_stack;
+mod shelf;
+mod shelf_previews;
+mod control_access;
+mod sensors;
+mod app_previews;
+mod comfort;
+mod recycle_bin;
 mod wifi;
 mod control_center;
 pub(crate) mod panel_chrome;
@@ -59,7 +101,7 @@ pub use control_center::MetricOptions;
 pub use glass_probe::probe as glass_probe;
 pub(crate) use glass_probe::Layer as PopupPixels;
 pub(crate) use surface::Palette as PopupPalette;
-pub use appearance::{Appearance,DockSide,StartIcon,Theme};
+pub use appearance::{Appearance,CornerStyle,DockSide,StartIcon,Theme};
 pub use options::{Options,Edit,DisplayMode,DisplayTarget,StageStyle,WindowMode,WindowPolicy};
 pub use runtime::{Runtime,Event};
 use runtime::Command;
@@ -116,6 +158,10 @@ const MENU_ADD_APP:usize=520;
 const MENU_MORE_APPS:usize=521;
 const MENU_APP_ICON:usize=523;
 const MENU_APP_ICON_RESET:usize=524;
+const MENU_SHOW_DESKTOP:usize=525;
+const MENU_RESTORE_DESKTOP:usize=526;
+const MENU_SNAP_LAYOUTS:usize=527;
+const MENU_TOPMOST:usize=528;
 const MENU_WINDOW_FIRST:usize=2000;
 const MENU_MOVE_FIRST:usize=2100;
 const STAGE_RAIL_CLASS:&str="TuanpcDeskStageReveal";
@@ -699,6 +745,7 @@ fn available_items(all:&[AppWindow],screen:RECT,prefs:&Preferences)->Vec<Item>{
     }
     for w in all {
         if !prefs.all_windows && !rect_intersects(screen,w.rect){continue;}
+        if prefs.hidden_apps.iter().any(|p|p.eq_ignore_ascii_case(&w.path)){continue;}
         if !seen.insert(w.path.to_lowercase()){continue;}
         let selected=all.iter().find(|a|a.path.eq_ignore_ascii_case(&w.path) && rect_intersects(screen,a.rect)).unwrap_or(w);
         result.push(Item{path:selected.path.clone(),title:selected.title.clone(),hwnd:selected.hwnd,
@@ -833,6 +880,7 @@ unsafe fn recreate(state:&mut State) {
             r.left,r.top,r.right-r.left,r.bottom-r.top,
             ptr::null_mut(),ptr::null_mut(),GetModuleHandleW(ptr::null()),ptr::null());
         if !hwnd.is_null(){
+        recycle_bin::register(hwnd);
         state.bars.push(Bar{hwnd,bounds:screen.bounds,items,hovered:-1,hidden:true,layout:Some(layout),pinned_widgets,motion:Motion::default(),collapsed:false,auto_hide:false,status_hover:None,pressed:None,keyboard:None,previous_focus:0,pointer:None,
             reveal:motion::Spring::rest(1.0),rail_face:0,rail:RailFade::default(),feedback:None,active:None,minimized:0,attention:0,metric_repaint:None});
         }else{emit(Event::Error(format!("Create Dock window: {}",GetLastError())));}
@@ -1136,7 +1184,12 @@ unsafe fn refresh(state:&mut State, topology:bool) {
         }
         let hide=hide&&(unavailable||stage.collapsed);
         if hide!=stage.hidden{ShowWindow(stage.hwnd,if hide{SW_HIDE}else{SW_SHOWNOACTIVATE});stage.hidden=hide;changed=true;}
+        let peek_source=if hide||!state.prefs.stage_peek{None}else{
+            stage.hover.and_then(|i|stage.items.get(i)).and_then(|item|WindowIdentity::read_stage(item.hwnd))
+        };
+        stage_peek::validate(stage.hwnd,peek_source);
         if hide {
+            KillTimer(stage.hwnd,stage_peek::TIMER);
             KillTimer(stage.hwnd,STAGE_MOTION_TIMER);
             stage.finish_group_switch();
             stage.slide=None;stage.offset=0;
@@ -1253,6 +1306,7 @@ unsafe fn refresh(state:&mut State, topology:bool) {
             .map(|layout|layout.caption as f32*1.2).fold(0.0,f32::max);
         worker.restrict_visible(dock.chain(stage),icon_atlas::source_request(dock_edge.max(stage_edge)));
     });
+    follow_display::sync(state);
 }
 unsafe fn fill(hdc:HDC,r:RECT,color:u32) {
     let brush=CreateSolidBrush(color);FillRect(hdc,&r,brush);DeleteObject(brush as HGDIOBJ);
@@ -1518,7 +1572,7 @@ unsafe fn paint(hwnd:HWND){
 unsafe fn request_utilities(hwnd:HWND,widget:Option<UtilityWidget>){
     request_utilities_with_change(hwnd,widget,None);
 }
-unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,change:Option<wifi::Change>){
+unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,change:Option<utilities::Change>){
     let dock_mode=taskbar_hidden();
     if dock_mode&&widget==Some(UtilityWidget::Windows){
         let anchor=dock_app_anchor(hwnd,None);
@@ -1540,6 +1594,8 @@ unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,c
         open_dock_hub(hwnd,dock_mode);
         return;
     }
+    if widget==Some(UtilityWidget::RecycleBin){recycle_bin::perform(hwnd,recycle_bin::Action::Open);return;}
+    if widget==Some(UtilityWidget::Desktop){show_desktop::perform(hwnd,false);return;}
     if let Some(action)=widget.filter(|w|*w!=UtilityWidget::QuickSettings).and_then(UtilityWidget::simple){
         if !dock_mode||utilities::local_action(action){match action {utilities::Action::Host(action)=>emit(Event::Utility(action)),_=>utilities::delegated(action)}}
         return;
@@ -1552,6 +1608,7 @@ unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,c
             let r=widget.and_then(|id|l.inline.iter().find(|(w,_)|*w==id).map(|(_,r)|*r)).unwrap_or(l.utility);
             let (x,y)=match l.side{
                 DockSide::Bottom=>(r.x+r.w*0.5,l.glass.y),
+                DockSide::Top=>(r.x+r.w*0.5,l.glass.y+l.glass.h),
                 DockSide::Left=>(l.glass.x+l.glass.w,r.y+r.h*0.5),
                 DockSide::Right=>(l.glass.x,r.y+r.h*0.5),
             };
@@ -1568,6 +1625,7 @@ unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,c
         }
         return;
     }
+    if widget==Some(UtilityWidget::Downloads){folder_stack::open(hwnd,panel_chrome::Anchor::for_owner(hwnd,point));return;}
     let Some(widget)=widget else{return;};
     let anchor=panel_chrome::Anchor::for_owner(hwnd,point);
     use control_center::{Card,View};
@@ -1581,12 +1639,12 @@ unsafe fn request_utilities_with_change(hwnd:HWND,widget:Option<UtilityWidget>,c
     }
 }
 struct UtilityRequest{
-    owner:usize,point:POINT,widget:UtilityWidget,dock_mode:bool,ticket:usize,change:Option<wifi::Change>,started:Instant,
+    owner:usize,point:POINT,widget:UtilityWidget,dock_mode:bool,ticket:usize,change:Option<utilities::Change>,started:Instant,
 }
 fn submit_utility(request:&UtilityRequest)->bool{
     if UTILITY_ANCHOR.with(|a|a.get().is_some())||UTILITY_HUB.with(|a|a.get().is_some()){return false;}
     let submitted=UTILITIES.with(|u|u.borrow_mut().get_or_insert_with(utilities::Provider::new)
-        .read(CONTROL.with(Cell::get),request.widget==UtilityWidget::Network,request.change.clone()));
+        .read(CONTROL.with(Cell::get),Some(request.widget),request.change.clone()));
     if submitted{UTILITY_ANCHOR.with(|a|a.set(Some((request.owner,request.point,request.widget,request.dock_mode,request.ticket))));}
     submitted
 }
@@ -1638,9 +1696,9 @@ unsafe fn show_utilities(){
     let status=UTILITIES.with(|u|u.borrow().as_ref().and_then(utilities::Provider::take_status));
     if status.is_some_and(utilities::replace_status){status_changed();}
     let result=UTILITIES.with(|u|u.borrow().as_ref().and_then(utilities::Provider::take_audio_result));
-    if let Some((panel,result))=result{
+    if let Some((panel,result,changed))=result{
         if utilities::replace_audio(result){status_changed();}
-        utilities::reflect_audio(panel as HWND,result);
+        utilities::reflect_audio(panel as HWND,result,changed);
     }
     let Some(snapshot)=UTILITIES.with(|u|u.borrow().as_ref().and_then(utilities::Provider::take)) else{return;};
     if utilities::replace_status(snapshot.status.clone()){status_changed();}
@@ -1705,6 +1763,31 @@ unsafe fn perform_control(owner:HWND,command:control_center::Command){
         Command::App{path,operation}=>perform_app_action(owner,&path,operation),
         Command::AddApp=>pin_from_file(owner),
         Command::BackgroundApps=>show_background_apps(owner),
+        Command::Clipboard=>show_clipboard_history(owner),
+        Command::AudioMixer=>{let mut point=POINT{x:0,y:0};GetCursorPos(&mut point);audio_mixer::open(owner,point);},
+        Command::Media=>{let mut point=POINT{x:0,y:0};GetCursorPos(&mut point);media::open(owner,point);},
+        Command::Overview=>overview::show(owner,false,1),
+        Command::SnapLayouts=>snap_layout::choose_window(owner),
+        Command::Calendar=>calendar::show(owner,dock_app_anchor(owner,None)),
+        Command::Sensors(action)=>sensors::perform(owner,ptr::null_mut(),action),
+        Command::Notifications(action)=>notifications::perform(owner,ptr::null_mut(),action),
+        Command::News(action)=>news::perform(owner,ptr::null_mut(),action),
+        Command::HiddenApps=>show_hidden_apps(owner),
+        Command::ShowHiddenApp(path)=>emit(Event::Edit(Edit::ShowHiddenApp(path))),
+        Command::Weather(action)=>weather_panel::perform(owner,ptr::null_mut(),action),
+        Command::Topmost(id)=>if let Some(id)=id{topmost::toggle(owner,id);}else{topmost::choose(owner);},
+        Command::Shelf(action)=>shelf::perform(owner,ptr::null_mut(),action),
+        Command::CaptureAccess(action)=>capture_access::perform(owner,action),
+        Command::SnapWindow(id)=>{snap_layout::open(owner,id);},
+        Command::Desktop(restore)=>show_desktop::perform(owner,restore),
+        Command::Comfort(action)=>comfort::perform(owner,action),
+        Command::Recycle(action)=>recycle_bin::perform(owner,action),
+        Command::ClipboardCopy(id)=>{
+            if clipboard_history::active()&&!clipboard_history::copy(owner,id){show_clipboard_history(owner);}
+        }
+        Command::ClipboardRemove(id)=>{
+            if clipboard_history::active(){clipboard_history::remove(id);show_clipboard_history(owner);}
+        }
         Command::WindowsTray=>{
             if taskbar_active(){
                 show_taskbar(taskbar_guard::Exit::Requested,"Đã hiện thanh tác vụ. Mở lại ^ → Ứng dụng chạy nền / Khay ứng dụng để dùng khay Windows.");
@@ -1713,8 +1796,15 @@ unsafe fn perform_control(owner:HWND,command:control_center::Command){
                 shell_access::activate(shell_access::Target::Tray,false,anchor,owner,CONTROL.with(Cell::get));
             }
         },
-        Command::Wifi(change)=>request_utilities_with_change(owner,Some(UtilityWidget::Network),Some(change)),
+        Command::Wifi(change)=>request_utilities_with_change(owner,Some(UtilityWidget::Network),Some(utilities::Change::Network(change))),
+        Command::Radio(request)=>{let widget=if request.kind==radios::Kind::Wifi{UtilityWidget::Network}else{UtilityWidget::Bluetooth};
+            let change=radios::request(request);request_utilities_with_change(owner,Some(widget),Some(utilities::Change::Radio(change)));},
+        Command::Brightness(query)=>{let query=query.or_else(||brightness::target(MonitorFromWindow(owner,MONITOR_DEFAULTTONULL)).map(|target|brightness::Query{target,change:None}));
+            if let Some(query)=query{request_utilities_with_change(owner,Some(UtilityWidget::QuickSettings),Some(utilities::Change::Brightness(query)));}
+            else{open("ms-settings:display");}},
+        Command::DisplaySettings=>open("ms-settings:display"),
         Command::Run(utilities::Action::Host(action))=>emit(Event::Utility(action)),
+        Command::Run(utilities::Action::Desktop)=>show_desktop::perform(owner,false),
         Command::Run(action)=>if !taskbar_hidden()||utilities::local_action(action){utilities::delegated(action)},
         Command::Window{hwnd,pid,tid}=>{
             let hwnd=hwnd as HWND;
@@ -1764,8 +1854,11 @@ unsafe fn show_feedback(hwnd:HWND,item:&Item,kind:FeedbackKind){
     InvalidateRect(hwnd,ptr::null(),0);
 }
 unsafe fn activate(hwnd:HWND,item:&Item) {
-    window_effect::cancel();
+    window_geometry::cancel();
+    show_desktop::pause();
+    window_motion::cancel();
     if item.path==internal_app::KEY{
+        window_effect::cancel();
         PostMessageW(OWNER.with(Cell::get),crate::WM_OPEN_SETTINGS,0,0);
         return;
     }
@@ -1776,16 +1869,17 @@ unsafe fn activate(hwnd:HWND,item:&Item) {
             }
             let restored=ShowWindowAsync(item.hwnd,SW_RESTORE)!=0;
             show_feedback(hwnd,item,if restored{FeedbackKind::Restore}else{FeedbackKind::Failed});
-        }
+        }else{window_effect::cancel();}
         SetForegroundWindow(item.hwnd);
     } else {
+        window_effect::cancel();
         let result=command_pin::open(&item.path);
         show_feedback(hwnd,item,if result>32{FeedbackKind::Launch}else{FeedbackKind::Failed});
     }
 }
 #[derive(Clone)]
 enum AppOperation{
-    Open, NewWindow, ShowMenu, TogglePin, Close(Vec<WindowIdentity>), Advanced, ChangeIcon, ResetIcon,
+    Open, NewWindow, ShowMenu, JumpList, TogglePin, HideDock, Close(Vec<WindowIdentity>), Advanced, ChangeIcon, ResetIcon,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
 struct WindowIdentity{hwnd:usize,pid:u32,tid:u32}
@@ -1918,6 +2012,7 @@ unsafe fn dock_app_anchor(owner:HWND,path:Option<&str>)->panel_chrome::Anchor{
             .and_then(|index|layout.slots.get(index).copied()).unwrap_or(layout.scan);
         let (x,y)=match layout.side{
             DockSide::Bottom=>(slot.x+slot.w*0.5,layout.glass.y),
+            DockSide::Top=>(slot.x+slot.w*0.5,layout.glass.y+layout.glass.h),
             DockSide::Left=>(layout.glass.x+layout.glass.w,slot.y+slot.h*0.5),
             DockSide::Right=>(layout.glass.x,slot.y+slot.h*0.5),
         };
@@ -1968,7 +2063,9 @@ unsafe fn app_menu(owner:HWND,path:&str,picker:bool){
             add("Mở thêm",AppOperation::NewWindow);
         }
         add(if item.pinned{"Bỏ ghim khỏi Dock"}else{"Ghim vào Dock"},AppOperation::TogglePin);
+        if !item.pinned{add(crate::launcher::localized("Ẩn khỏi Dock","Hide from Dock","从 Dock 隐藏"),AppOperation::HideDock);}
         if item.path!=internal_app::KEY{
+            add(crate::launcher::localized("Lệnh ứng dụng và tệp gần đây…","App commands and recent files…","应用命令和最近文件…"),AppOperation::JumpList);
             add("Đổi icon ứng dụng…",AppOperation::ChangeIcon);
             if STATE.with(|s|crate::app_icons::has(&s.borrow().prefs.app_icons,&item.path)){
                 add("Khôi phục icon mặc định",AppOperation::ResetIcon);
@@ -1986,6 +2083,17 @@ unsafe fn app_menu(owner:HWND,path:&str,picker:bool){
     let hint=if all==0{if item.pinned{"Đã ghim".into()}else{String::new()}}
         else{format!("{all} cửa sổ{}",if item.pinned{" · Đã ghim"}else{""})};
     control_center::show_list(owner,dock_app_anchor(owner,Some(path)),View{title:if picker{"Chọn cửa sổ".into()}else{name},hint,cards,metrics:None});
+}
+unsafe fn show_hidden_apps(owner:HWND){
+    use control_center::{Card,Command,View};
+    let hidden=STATE.with(|s|s.borrow().prefs.hidden_apps.clone());
+    let text=|vi:&str,en:&str,zh:&str|crate::launcher::localized(vi,en,zh).to_owned();
+    let mut cards=hidden.iter().map(|path|Card{title:basename(path),hint:text("Hiện lại trên Dock","Show on Dock again","在 Dock 中重新显示"),icon:None,
+        action:Some(Command::ShowHiddenApp(Some(path.clone())))}).collect::<Vec<_>>();
+    if !cards.is_empty(){cards.push(Card{title:text("Hiện lại tất cả","Show all again","重新显示全部"),hint:String::new(),icon:None,action:Some(Command::ShowHiddenApp(None))});}
+    else{cards.push(Card{title:text("Không có ứng dụng bị ẩn","No hidden apps","没有隐藏的应用"),hint:String::new(),icon:None,action:None});}
+    control_center::show_list(owner,dock_app_anchor(owner,None),View{title:text("Ứng dụng ẩn khỏi Dock","Apps hidden from Dock","从 Dock 隐藏的应用"),
+        hint:text("Các cửa sổ và Stage Manager vẫn hoạt động","Windows and Stage Manager remain available","窗口和 Stage Manager 仍然可用"),cards,metrics:None});
 }
 unsafe fn more_apps(owner:HWND){
     use control_center::{Card,Command,View};
@@ -2015,9 +2123,16 @@ unsafe fn perform_app_action(owner:HWND,path:&str,operation:AppOperation){
     let Some((bar,index,mut item))=selected else{return;};
     match operation{
         AppOperation::ShowMenu=>app_menu(owner,path,false),
+        AppOperation::JumpList=>{
+            let source=WindowIdentity::read(item.hwnd);
+            let others=STATE.with(|s|s.borrow().windows.iter().filter(|w|!w.path.eq_ignore_ascii_case(path))
+                .filter_map(|w|w.path.strip_prefix("shell:AppsFolder\\").map(str::to_owned).or_else(||w.stage_aumid.clone())).collect());
+            jump_list::open(owner,path,source,others);
+        }
         AppOperation::Open=>activate(owner,&item),
         AppOperation::NewWindow=>{item.hwnd=ptr::null_mut();activate(owner,&item);},
         AppOperation::TogglePin=>emit(Event::Edit(if item.pinned{Edit::Unpin(item.path)}else{Edit::Pin(item.path)})),
+        AppOperation::HideDock=>{if !item.pinned{emit(Event::Edit(Edit::HideApp(item.path)));}},
         AppOperation::Close(ids)=>{
             let safe=STATE.with(|s|{
                 let state=s.borrow();
@@ -2077,7 +2192,7 @@ unsafe fn dock_context(owner:HWND,bar:usize,index:usize,advanced:bool){
 thread_local!{
     static TASKBAR_RETRY:RefCell<taskbar_state::Recovery>=RefCell::new(taskbar_state::Recovery::default());
     static TASKBAR_RESUME:Cell<bool>=const{Cell::new(false)};
-    static TASKBAR_STOPPING:RefCell<Option<std::process::Child>>=const{RefCell::new(None)};
+    static TASKBAR_STOPPING:RefCell<Option<taskbar_guard::GuardProcess>>=const{RefCell::new(None)};
     static TASKBAR_WATCH:RefCell<Option<taskbar_guard::Watch>>=const{RefCell::new(None)};
     static TASKBAR_STATUS:RefCell<TaskbarStatus>=RefCell::new(TaskbarStatus::default());
     static TASKBAR_RESTORE:RefCell<Option<(bool,TaskbarMode,&'static str,String,Instant,usize)>>=const{RefCell::new(None)};
@@ -2117,12 +2232,21 @@ fn win_key_status(status:&'static str){
     }
 }
 fn sync_win_key(){
-    let on=STATE.with(|s|{let s=s.borrow();s.prefs.enabled&&s.prefs.win_key_start&&!s.suspended});
-    let allowed=on&&taskbar_hidden()&&!crate::trial::benchmark_active()&&!crate::trial::demo_active();
+    unsafe{topmost::sync_hotkey();}
+    overview::refresh();
+    snap_layout::refresh_hotkey();
+    let (requested,context)=STATE.with(|s|{let s=s.borrow();
+        (s.prefs.enabled&&s.prefs.win_key_start&&!s.suspended,s.prefs.enabled&&s.prefs.shell_context_menu&&!s.suspended)});
+    let on=requested&&taskbar_hidden();
+    let overview=STATE.with(|s|{let s=s.borrow();s.prefs.enabled&&s.prefs.alt_tab_overview&&!s.suspended});
+    let snap=STATE.with(|s|{let s=s.borrow();s.prefs.enabled&&s.prefs.snap_layouts&&!s.suspended});
+    let volume=STATE.with(|s|{let s=s.borrow();s.prefs.enabled&&s.prefs.volume_keys&&!s.suspended})&&!crate::trial::active()&&!cfg!(test);
+    unsafe{if volume{SetTimer(CONTROL.get(),volume_keys::TIMER,250,None);}else{KillTimer(CONTROL.get(),volume_keys::TIMER);}}
+    let allowed=(on||context||overview||snap||volume)&&!crate::trial::benchmark_active()&&!crate::trial::demo_active();
     if !allowed{
         WIN_KEY.with(|s|drop(s.borrow_mut().take()));
         WIN_KEY_FAILED.set(false);
-        win_key_status(if on{"waiting"}else{"off"});
+        win_key_status(if requested{"waiting"}else{"off"});
         return;
     }
     if WIN_KEY.with(|s|s.borrow().as_ref().is_some_and(win_key::Hook::finished)){
@@ -2130,10 +2254,13 @@ fn sync_win_key(){
         WIN_KEY_FAILED.set(true);
         win_key_status("failed");
     }
+    if WIN_KEY.with(|s|s.borrow().as_ref().is_some_and(|hook|hook.mode!=(on,context,overview,snap)||hook.volume_enabled!=volume)){
+        WIN_KEY.with(|s|drop(s.borrow_mut().take()));WIN_KEY_FAILED.set(false);
+    }
     if WIN_KEY_FAILED.get()||WIN_KEY.with(|s|s.borrow().is_some()){return;}
     let generation=WIN_KEY_TOKEN.with(|n|{let next=n.get().wrapping_add(1).max(1);n.set(next);next});
-    match win_key::Hook::install(CONTROL.get(),generation){
-        Ok(hook)=>{WIN_KEY.with(|s|s.replace(Some(hook)));win_key_status("installed");}
+    match win_key::Hook::install_all_features(CONTROL.get(),generation,on,context,overview,snap,volume){
+        Ok(hook)=>{hook.volume.pulse();WIN_KEY.with(|s|s.replace(Some(hook)));win_key_status(if on{"installed"}else if requested{"waiting"}else{"off"});}
         Err(reason)=>{
             crate::log!("DOCK_WIN_KEY install failed: {reason}");
             WIN_KEY_FAILED.set(true);win_key_status("failed");
@@ -2165,7 +2292,7 @@ unsafe fn start_from_pointer(cursor:Option<POINT>){
         Some(if let Some(bar)=dock{start_anchor_for(&s,bar,screen)}else{
             let q=screen.work;
             let point=POINT{x:match side{DockSide::Left=>q.left,DockSide::Right=>q.right-1,_=>q.left+(q.right-q.left)/8},
-                y:if side==DockSide::Bottom{q.bottom-1}else{q.top+(q.bottom-q.top)/2}};
+                y:match side{DockSide::Bottom=>q.bottom-1,DockSide::Top=>q.top,_=>q.top+(q.bottom-q.top)/2}};
             crate::launcher::DockAnchor{point,side}
         })
     });
@@ -2192,7 +2319,7 @@ fn publish_taskbar(desired:bool,effective:TaskbarMode,actual:taskbar_state::Obse
 fn stopping_watch_done()->bool{
     TASKBAR_STOPPING.with(|slot|{
         let mut child=slot.borrow_mut();
-        match child.as_mut().map(std::process::Child::try_wait){
+        match child.as_mut().map(taskbar_guard::GuardProcess::try_wait){
             None=>true,
             Some(Ok(Some(_)))=>{child.take();true},
             _=>false,
@@ -2242,6 +2369,7 @@ unsafe fn show_taskbar(reason:taskbar_guard::Exit,message:&str){
     let before=old.as_ref().map_or(1,taskbar_guard::Watch::restore_count);
     let was_active=old.is_some();
     if let Some(watch)=old{
+        topmost::reset();
         utilities::close_panels();
         UTILITY_ANCHOR.with(|a|a.set(None));
         queue_refresh();
@@ -2287,6 +2415,7 @@ unsafe fn set_taskbar_hidden(hidden:bool){
     use taskbar_guard::Exit;
     cancel_taskbar_retry();
     if !hidden {show_taskbar(Exit::Requested,Exit::Requested.message());return;}
+    motion_guard::stop();
     if taskbar_active(){return;}
     if TASKBAR_RESTORE.with(|s|s.borrow().is_some())||!stopping_watch_done(){
         schedule_taskbar_retry();
@@ -2303,6 +2432,8 @@ unsafe fn start_saved_taskbar_mode(){
     }else{begin_taskbar_hide(actual);}
 }
 unsafe fn begin_taskbar_hide(current:taskbar_state::Observation){
+    motion_guard::stop();
+    if !stopping_watch_done(){schedule_taskbar_retry();return;}
     let fail=|code,msg|publish_taskbar(true,TaskbarMode::Error,current,code,msg);
     if shell_access::native_busy(){
         fail("NativePanelOpen","Đợi bảng Windows đóng rồi bật lại chế độ Dock.");return;
@@ -2392,6 +2523,20 @@ unsafe fn poll_taskbar(hwnd:HWND){
         }
     }
 }
+unsafe fn show_clipboard_history(owner:HWND){
+    if !clipboard_history::active(){return;}
+    if let Some(anchor)=shell_anchor(owner,shell_access::Target::Tray){
+        control_center::show_list(owner,anchor,clipboard_history::view());
+    }
+}
+unsafe fn refresh_clipboard_listener(){
+    let hwnd=CONTROL.with(Cell::get);
+    let (enabled,limit)=STATE.with(|s|{
+        let s=s.borrow();
+        (s.prefs.enabled&&!s.suspended&&s.prefs.clipboard_history,s.prefs.clipboard_history_limit)
+    });
+    clipboard_history::configure(hwnd,enabled,limit as usize);
+}
 unsafe fn open_dock_hub(owner:HWND,dock_mode:bool){
     let dock=STATE.with(|s|s.borrow().bars.iter().find(|b|b.hwnd==owner&&!b.hidden)
         .and_then(|b|Some(b.layout.as_ref()?.hub_anchor(b.reveal.value))));
@@ -2402,7 +2547,7 @@ unsafe fn open_dock_hub(owner:HWND,dock_mode:bool){
         utilities::show_hub(owner,anchor,&profile,dock_mode);
         if let Some(ticket)=control_center::ticket(owner).filter(|_|profile.details&&UTILITY_HUB.with(|a|a.get().is_none())){
             let submitted=UTILITIES.with(|u|u.borrow_mut().get_or_insert_with(utilities::Provider::new)
-                .read(CONTROL.with(Cell::get),false,None));
+                .read(CONTROL.with(Cell::get),None,None));
             if submitted{UTILITY_HUB.with(|h|h.set(Some((owner as usize,ticket,dock_mode))));}
         }
     }
@@ -2487,8 +2632,16 @@ unsafe fn native_menu(hwnd:HWND,bar_index:usize,item_index:usize) {
             AppendMenuW(menu,MF_STRING,MENU_MINIMIZE,wide("Thu nhỏ cửa sổ").as_ptr());
             AppendMenuW(menu,MF_STRING,MENU_MAXIMIZE,wide("Phóng to theo vùng làm việc").as_ptr());
             AppendMenuW(menu,MF_STRING,MENU_RESTORE,wide("Khôi phục kích thước").as_ptr());
+            let id=WindowIdentity::read(item.hwnd);
+            let owned=id.is_some_and(topmost::owned);
+            let native_topmost=GetWindowLongW(item.hwnd,GWL_EXSTYLE) as u32&WS_EX_TOPMOST!=0;
+            AppendMenuW(menu,MF_STRING|if owned{MF_CHECKED}else if native_topmost{MF_GRAYED}else{0},MENU_TOPMOST,
+                wide(crate::launcher::localized("Luôn ở trên cùng","Always on top","窗口置顶")).as_ptr());
             AppendMenuW(menu,MF_STRING,MENU_SNAP_LEFT,wide("Chia nửa trái").as_ptr());
             AppendMenuW(menu,MF_STRING,MENU_SNAP_RIGHT,wide("Chia nửa phải").as_ptr());
+            if GetWindowLongW(item.hwnd,GWL_STYLE) as u32&WS_THICKFRAME!=0{
+                AppendMenuW(menu,MF_STRING,MENU_SNAP_LAYOUTS,wide(crate::launcher::localized("Bố cục cửa sổ…","Snap layouts…","窗口布局…")).as_ptr());
+            }
             AppendMenuW(menu,MF_STRING,MENU_EXPAND,wide("Lấp vùng làm việc (giữ kiểu cửa sổ)").as_ptr());
             if owner.is_some()&&IsIconic(item.hwnd)==0&&IsZoomed(item.hwnd)==0{
                 let outputs=displays();
@@ -2512,6 +2665,8 @@ unsafe fn native_menu(hwnd:HWND,bar_index:usize,item_index:usize) {
     }
     AppendMenuW(menu,MF_STRING,MENU_ADD_APP,wide("Ghim ứng dụng hoặc tệp .lnk…").as_ptr());
     if selected.is_none(){
+        AppendMenuW(menu,MF_STRING,MENU_SHOW_DESKTOP,wide(crate::launcher::localized("Hiện Desktop","Show desktop","显示桌面")).as_ptr());
+        if show_desktop::can_restore(){AppendMenuW(menu,MF_STRING,MENU_RESTORE_DESKTOP,wide(crate::launcher::localized("Khôi phục cửa sổ","Restore windows","还原窗口")).as_ptr());}
         AppendMenuW(menu,MF_STRING,MENU_TASK_MANAGER,wide("Mở Trình quản lý tác vụ").as_ptr());
     }
     let extra=STATE.with(|s|{
@@ -2537,6 +2692,10 @@ unsafe fn native_menu(hwnd:HWND,bar_index:usize,item_index:usize) {
     let cmd=glass_menu::track(menu,hwnd,point,TPM_RETURNCMD|TPM_RIGHTBUTTON,material_dark(),prefs.appearance.transparency) as usize;
     DestroyMenu(menu);
     match cmd {
+        MENU_SHOW_DESKTOP=>show_desktop::perform(hwnd,false),
+        MENU_RESTORE_DESKTOP=>show_desktop::perform(hwnd,true),
+        MENU_TOPMOST=>{if let Some(id)=selected.as_ref().and_then(|i|WindowIdentity::read(i.hwnd)).filter(|id|Some((id.pid,id.tid))==owner){topmost::toggle(hwnd,id);}},
+        MENU_SNAP_LAYOUTS=>{if let Some(id)=selected.as_ref().and_then(|item|WindowIdentity::read(item.hwnd)){snap_layout::open(hwnd,id);}},
         MENU_TASK_MANAGER=>open_task_manager(),
         MENU_ADD_APP=>pin_from_file(hwnd),
         MENU_MORE_APPS=>more_apps(hwnd),
@@ -2552,6 +2711,7 @@ unsafe fn native_menu(hwnd:HWND,bar_index:usize,item_index:usize) {
                 let r=layout.slots[index];
                 let (x,y)=match layout.side{
                     DockSide::Bottom=>(r.x+r.w*0.5,layout.glass.y),
+                    DockSide::Top=>(r.x+r.w*0.5,layout.glass.y+layout.glass.h),
                     DockSide::Left=>(layout.glass.x+layout.glass.w,r.y+r.h*0.5),
                     DockSide::Right=>(layout.glass.x,r.y+r.h*0.5),
                 };
@@ -2580,20 +2740,20 @@ unsafe fn native_menu(hwnd:HWND,bar_index:usize,item_index:usize) {
         },
         MENU_MINIMIZE|MENU_MAXIMIZE|MENU_RESTORE|MENU_SNAP_LEFT|MENU_SNAP_RIGHT|MENU_EXPAND=>if let Some(item)=selected{
             if owner.is_some()&&window_owner(item.hwnd)==owner {
+                show_desktop::pause();window_geometry::cancel();window_motion::cancel();
                 match cmd {
-                    MENU_MINIMIZE=>{let ok=ShowWindowAsync(item.hwnd,SW_MINIMIZE)!=0;show_feedback(hwnd,&item,if ok{FeedbackKind::Minimize}else{FeedbackKind::Failed});}
-                    MENU_MAXIMIZE=>{ShowWindowAsync(item.hwnd,SW_MAXIMIZE);}
-                    MENU_RESTORE=>{let ok=ShowWindowAsync(item.hwnd,SW_RESTORE)!=0;show_feedback(hwnd,&item,if ok{FeedbackKind::Restore}else{FeedbackKind::Failed});}
+                    MENU_MINIMIZE=>{let ok=WindowIdentity::read(item.hwnd).is_some_and(|id|window_effect::minimize(hwnd,&item.path,id))||ShowWindowAsync(item.hwnd,SW_MINIMIZE)!=0;show_feedback(hwnd,&item,if ok{FeedbackKind::Minimize}else{FeedbackKind::Failed});}
+                    MENU_MAXIMIZE=>{if !WindowIdentity::read(item.hwnd).is_some_and(|id|window_geometry::apply(id,window_geometry::Action::Maximize)){ShowWindowAsync(item.hwnd,SW_MAXIMIZE);}}
+                    MENU_RESTORE=>{let ok=WindowIdentity::read(item.hwnd).is_some_and(|id|window_geometry::apply(id,window_geometry::Action::Restore))||ShowWindowAsync(item.hwnd,SW_RESTORE)!=0;show_feedback(hwnd,&item,if ok{FeedbackKind::Restore}else{FeedbackKind::Failed});}
                     MENU_SNAP_LEFT|MENU_SNAP_RIGHT|MENU_EXPAND=>{
                         let screen=displays().into_iter().find(|s|stage_window_is_local(item.hwnd,s.bounds));
                         if let Some(screen)=screen {
-                            ShowWindowAsync(item.hwnd,SW_RESTORE);
                             let mut r=screen.work;
                             if cmd!=MENU_EXPAND{
                                 let middle=r.left+(r.right-r.left)/2;
                                 if cmd==MENU_SNAP_LEFT{r.right=middle;}else{r.left=middle;}
                             }
-                            SetWindowPos(item.hwnd,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_SHOWWINDOW|SWP_ASYNCWINDOWPOS);
+                            if let Some(id)=WindowIdentity::read(item.hwnd){window_geometry::command(id,window_geometry::Action::Snap(r));}
                         }
                     }
                     _=>{}
@@ -2634,8 +2794,7 @@ unsafe fn move_normal_window(hwnd:HWND,target_id:&str){
     }
 }
 fn finish_stage_snapshot(){
-    stage_snapshot::complete();
-    queue_refresh();
+    if stage_snapshot::complete(){queue_refresh();}
 }
 unsafe fn stage_menu(hwnd:HWND,x:i32,y:i32){
     let card=STATE.with(|s|{
@@ -2991,6 +3150,7 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
     }
     match msg {
         appbar::CALLBACK=>{if w as u32==ABN_POSCHANGED{APPBAR_DIRTY.with(|f|f.set(true));queue_refresh();}0},
+        WM_HOTKEY if hwnd==CONTROL.get()&&w==topmost::HOTKEY as usize=>{topmost::hotkey();0},
         WM_HOTKEY if hwnd==CONTROL.with(Cell::get)&&w==START_HOTKEY as usize=>{
             if taskbar_hidden()&&START_BOUND.with(Cell::get){start_from_pointer(win_key::cursor_now());}
             0
@@ -3010,11 +3170,51 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             }
             0
         },
-        stage_snapshot::READY if hwnd==CONTROL.get()=>{finish_stage_snapshot();0},
+        stage_snapshot::READY if hwnd==CONTROL.get()=>{window_effect::capture_ready();window_motion::tick();window_geometry::tick();finish_stage_snapshot();0},
+        overview::NOTICE if hwnd==CONTROL.get()=>{
+            let current=WIN_KEY.with(|s|s.borrow().as_ref().is_some_and(|hook|hook.ticket==w));
+            if current{
+                let owner=STATE.with(|s|s.borrow().bars.iter().find(|b|!b.hidden).map_or(hwnd,|b|b.hwnd));
+                overview::receive(owner,l as i32);
+            }0
+        },
+        snap_layout::NOTICE if hwnd==CONTROL.get()=>{
+            let current=WIN_KEY.with(|s|s.borrow().as_ref().is_some_and(|hook|hook.ticket==w));
+            snap_layout::receive_hotkey(w,current);0
+        },
+        shell_menu::NOTICE if hwnd==CONTROL.get()=>{
+            let enabled=STATE.with(|s|{let s=s.borrow();s.prefs.enabled&&s.prefs.shell_context_menu&&!s.suspended});
+            let current=WIN_KEY.with(|s|s.borrow().as_ref().is_some_and(|hook|hook.ticket==w));
+            let owner=STATE.with(|s|s.borrow().bars.iter().find(|b|!b.hidden).map_or(hwnd,|b|b.hwnd));
+            shell_menu::receive(owner,w,enabled&&current);0
+        },
+        WM_CLIPBOARDUPDATE if hwnd==CONTROL.get()=>{clipboard_history::changed(hwnd);0},
+        clipboard_history::READY if hwnd==CONTROL.get()=>{clipboard_history::complete(hwnd);0},
         WM_CONFIG=>{drain_commands();0},
         WM_INTERNAL_APP if hwnd==CONTROL.with(Cell::get)=>{queue_refresh();0},
         WM_TICK=>{SetTimer(hwnd,2,60,None);0},
         WM_UTILITY_READY=>{show_utilities();0},
+        volume_osd::CLOSED=>{volume_osd::close(w);0},
+        volume_keys::READY if hwnd==CONTROL.get()=>{volume_keys::receive(w);0},
+        WM_TIMER if w==notification_access::TIMER&&hwnd==CONTROL.get()=>{notifications::poll_consent();0},
+        WM_TIMER if w==volume_keys::TIMER&&hwnd==CONTROL.get()=>{WIN_KEY.with(|s|{if let Some(hook)=s.borrow().as_ref(){if hook.volume_enabled{hook.volume.pulse();}}});0},
+        WM_POWERBROADCAST if hwnd==CONTROL.get()=>{if w==0x8013{battery_notices::changed();}1},
+        headphone_notices::CHANGED if hwnd==CONTROL.get()=>{headphone_notices::changed(w);0},
+        headphone_notices::READY if hwnd==CONTROL.get()=>{headphone_notices::receive(w);0},
+        WM_TIMER if w==jump_list::TIMER&&hwnd==CONTROL.get()=>{jump_list::poll();0},
+        WM_TIMER if w==follow_display::TIMER&&hwnd==CONTROL.get()=>{follow_display::poll();0},
+        WM_TIMER if w==folder_stack::TIMER&&hwnd==CONTROL.get()=>{folder_stack::poll();0},
+        WM_TIMER if w==app_previews::TIMER&&hwnd==CONTROL.get()=>{app_previews::poll();0},
+        WM_TIMER if w==comfort::TIMER&&hwnd==CONTROL.get()=>{comfort::poll();0},
+        WM_TIMER if w==recycle_bin::TIMER&&hwnd==CONTROL.get()=>{recycle_bin::poll();0},
+        WM_TIMER if w==motion_guard::TIMER&&hwnd==CONTROL.get()=>{motion_guard::sync();0},
+        WM_TIMER if w==overview::TIMER&&hwnd==CONTROL.get()=>{overview::poll();0},
+        WM_TIMER if w==window_motion::TIMER&&hwnd==CONTROL.get()=>{window_motion::tick();0},
+        WM_TIMER if w==window_geometry::TIMER&&hwnd==CONTROL.get()=>{window_geometry::tick();0},
+        WM_TIMER if w==snap_layout::TIMER&&hwnd==CONTROL.get()=>{snap_layout::poll();0},
+        WM_TIMER if w==capture_access::TIMER&&hwnd==CONTROL.get()=>{capture_access::poll();0},
+        WM_TIMER if w==topmost::TIMER&&hwnd==CONTROL.get()=>{topmost::poll();0},
+        WM_TIMER if w==show_desktop::TIMER&&hwnd==CONTROL.get()=>{show_desktop::tick();0},
         WM_SHELL_FALLBACK if hwnd==CONTROL.with(Cell::get)=>{
             let owner=w as HWND;
             if !local_shell_buttons()&&!control_center::open_for(owner){
@@ -3035,6 +3235,9 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             0
         },
         WM_NCDESTROY=>{
+            recycle_bin::unregister(hwnd);
+            app_previews::close_for(hwnd);
+            stage_peek::close(hwnd);
             cancel_deferred_click(hwnd);
             APP_CLICK.with(|p|{if p.borrow().as_ref().is_some_and(|c|c.owner==hwnd as usize){p.borrow_mut().take();}});
             close_status_tip(hwnd);
@@ -3044,6 +3247,8 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             DefWindowProcW(hwnd,msg,w,l)
         },
         WM_DOCK_MOUSELEAVE=>{
+            app_previews::leave(hwnd);
+            KillTimer(hwnd,stage_peek::TIMER);stage_peek::close(hwnd);
             KillTimer(hwnd,STATUS_TIP_TIMER);close_status_tip(hwnd);
             let stage=STATE.with(|s|{
                 let mut state=s.borrow_mut();
@@ -3084,6 +3289,7 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
         WM_TIMER if w==window_effect::TIMER&&hwnd==CONTROL.with(Cell::get)=>{
             window_effect::timer();0
         }
+        WM_TIMER if w==stage_peek::TIMER=>{stage_peek::show(hwnd);0},
         WM_TIMER if w==STAGE_MOTION_TIMER=>{
             let step=STATE.with(|s|{
                 let mut state=s.borrow_mut();
@@ -3268,11 +3474,19 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             0
         },
         WM_TIMER if w==WORKSPACE_TIMER=>{update_state(|state|{state.workspaces.advance();});0},
-        WM_TIMER=>{if w==1||w==2{if w==2{KillTimer(hwnd,2);DIRTY.with(|d|d.set(false));}else{refresh_dock_clock();sync_win_key();request_dock_status();}let changed = DISPLAY_DIRTY.with(|d|d.replace(false));update_state(|s|refresh(s,w==1 || changed));}0},
+        WM_TIMER=>{if w==1||w==2{if w==2{KillTimer(hwnd,2);DIRTY.with(|d|d.set(false));}else{refresh_dock_clock();sync_win_key();request_dock_status();topmost::poll();motion_guard::sync();}let changed = DISPLAY_DIRTY.with(|d|d.replace(false));update_state(|s|refresh(s,w==1 || changed));}0},
         WM_TIMECHANGE=>{refresh_dock_clock();0},
         WM_DISPLAYCHANGE|WM_SETTINGCHANGE|WM_THEMECHANGED|WM_DPICHANGED=>{
+            volume_osd::close(0);
+            snap_layout::close_for(ptr::null_mut());
+            window_geometry::cancel();
+            show_desktop::pause();
+            window_motion::cancel();
+            overview::close_for(ptr::null_mut());
+            app_previews::close_for(ptr::null_mut());
             window_effect::reset();
-            if msg==WM_SETTINGCHANGE{motion::refresh_system();}
+            stage_peek::close(ptr::null_mut());
+            if msg==WM_SETTINGCHANGE{motion::refresh_system();radios::invalidate_access();capture_access::invalidate();}
             if msg==WM_DISPLAYCHANGE&&taskbar_active(){show_taskbar(taskbar_guard::Exit::ExplorerChanged,"Đã hiện lại thanh tác vụ khi thay đổi màn hình.");}
             DISPLAY_DIRTY.with(|d|d.set(true));queue_refresh();0
         },
@@ -3292,7 +3506,14 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                 KillTimer(hwnd,HIDE_TIMER);
                 if changed{
                     KillTimer(hwnd,STATUS_TIP_TIMER);close_status_tip(hwnd);
-                    if over_card{SetTimer(hwnd,STATUS_TIP_TIMER,650,None);}
+                    KillTimer(hwnd,stage_peek::TIMER);stage_peek::close(hwnd);
+                    if over_card{
+                        let prefs=STATE.with(|s|{
+                            let state=s.borrow();state.prefs.stage_peek.then_some(state.prefs.stage_peek_delay)
+                        });
+                        if let Some(delay)=prefs{SetTimer(hwnd,stage_peek::TIMER,delay,None);}
+                        else{SetTimer(hwnd,STATUS_TIP_TIMER,650,None);}
+                    }
                 }
                 if animate{SetTimer(hwnd,STAGE_MOTION_TIMER,16,None);}
                 let mut event=TRACKMOUSEEVENT{cbSize:mem::size_of::<TRACKMOUSEEVENT>() as u32,dwFlags:TME_LEAVE,hwndTrack:hwnd,dwHoverTime:0};
@@ -3349,11 +3570,13 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                 }
             }
             if animate{SetTimer(hwnd,MOTION_TIMER,16,None);}
-            if track{retarget_start(hwnd);}
+            if track{retarget_start(hwnd);app_previews::mouse(hwnd);}
             if changed{InvalidateRect(hwnd,ptr::null(),0);}
             0
         }
         WM_LBUTTONDOWN|WM_LBUTTONDBLCLK=>{
+            app_previews::close_for(ptr::null_mut());
+            KillTimer(hwnd,stage_peek::TIMER);stage_peek::close(ptr::null_mut());
             cancel_deferred_click(hwnd);
             KillTimer(hwnd,STATUS_TIP_TIMER);close_status_tip(hwnd);
             let (x,y)=(l as i16 as i32,(l>>16) as i16 as i32);
@@ -3440,6 +3663,9 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                 let cursor=STATE.with(|s|s.borrow().bars.iter().enumerate().find(|(_,b)|b.hwnd==hwnd)
                     .and_then(|(i,b)|b.keyboard.map(|cell|(i,cell,b.items.len()))));
                 if let Some((bar,cell,count))=cursor{
+                    let recycle=STATE.with(|s|s.borrow().bars.get(bar).and_then(|b|b.layout.as_ref())
+                        .and_then(|l|cell.checked_sub(count+2).and_then(|i|l.inline.get(i))).is_some_and(|(w,_)|*w==UtilityWidget::RecycleBin));
+                    if recycle{recycle_bin::perform(hwnd,recycle_bin::Action::Menu);return 0;}
                     let target=STATE.with(|s|s.borrow().bars.get(bar).and_then(|b|b.layout.as_ref())
                         .and_then(|l|cell.checked_sub(l.shell_index())).and_then(|i|shell_access::Target::ALL.get(i)).copied());
                     if let Some(target)=target{activate_shell(hwnd,target,target==shell_access::Target::Start);}
@@ -3566,6 +3792,7 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             0
         }
         WM_RBUTTONUP=>{
+            KillTimer(hwnd,stage_peek::TIMER);stage_peek::close(ptr::null_mut());
             cancel_deferred_click(hwnd);
             if STATE.with(|s|s.borrow().stages.iter().any(|stage|stage.hwnd==hwnd)){
                 stage_menu(hwnd,l as i16 as i32,(l>>16) as i16 as i32);return 0;
@@ -3579,7 +3806,12 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             let on_status=STATE.with(|s|s.borrow().bars.iter().find(|b|b.hwnd==hwnd&&!b.collapsed)
                 .and_then(|b|b.layout.as_ref())
                 .is_some_and(|layout|layout.is_utility_button(x as f32,y as f32)||layout.inline_at(x as f32,y as f32).is_some()));
-            if on_status{KillTimer(hwnd,STATUS_TIP_TIMER);close_status_tip(hwnd);request_utilities(hwnd,None);return 0;}
+            if on_status{
+                let recycle=STATE.with(|s|s.borrow().bars.iter().find(|b|b.hwnd==hwnd).and_then(|b|b.layout.as_ref())
+                    .is_some_and(|l|l.inline_at(x as f32,y as f32)==Some(UtilityWidget::RecycleBin)));
+                KillTimer(hwnd,STATUS_TIP_TIMER);close_status_tip(hwnd);
+                if recycle{recycle_bin::perform(hwnd,recycle_bin::Action::Menu);}else{request_utilities(hwnd,None);}return 0;
+            }
             let (bar,index)=STATE.with(|s|{let a=s.borrow();let i=a.bars.iter().position(|b|b.hwnd==hwnd).unwrap_or(0);
               let y=(l>>16) as i16 as f32;
               let hit=a.bars.get(i).and_then(|b|
@@ -3632,7 +3864,11 @@ fn queue_refresh() {
 }
 unsafe extern "system" fn window_event(_:HWINEVENTHOOK,event:u32,hwnd:HWND,object:i32,child:i32,_thread:u32,_time:u32) {
     if object==0 && child==0 {
-        if event==EVENT_OBJECT_DESTROY{stage_snapshot::forget(hwnd);}
+        if event==EVENT_SYSTEM_FOREGROUND||event==EVENT_OBJECT_LOCATIONCHANGE&&hwnd==GetForegroundWindow(){snap_layout::refresh_hotkey();}
+        window_geometry::event(event,hwnd);
+        window_motion::event(event,hwnd);
+        if event==EVENT_OBJECT_DESTROY{show_desktop::forget(hwnd);stage_snapshot::forget(hwnd);}
+        if event==EVENT_SYSTEM_MINIMIZEEND{show_desktop::forget(hwnd);}
         if matches!(event,EVENT_OBJECT_DESTROY|EVENT_SYSTEM_MINIMIZEEND|EVENT_OBJECT_NAMECHANGE){window_effect::invalidate_recent(hwnd);}
         queue_refresh();
     }
@@ -3642,7 +3878,22 @@ unsafe fn drain_commands() {
     for command in commands {
         match command {
             Command::Configure(options)=>{
+                volume_osd::close(0);
+                shell_menu::configure_menu();
+                if !options.enabled{topmost::reset();}
+                if !options.enabled{capture_access::reset();}
+                if !options.enabled{shelf::reset();}
+                if !options.enabled{news::reset();}
+                if !options.enabled{weather_panel::reset();}
+                snap_layout::close_for(ptr::null_mut());
+                window_geometry::cancel();
+                show_desktop::pause();
+                window_motion::cancel();
+                overview::close_for(ptr::null_mut());
+                app_previews::close_for(ptr::null_mut());
+                if !options.shell_context_menu{shell_menu::close();}
                 window_effect::reset();
+                stage_peek::close(ptr::null_mut());
                 let enable_default=STATE.with(|s|!s.borrow().prefs.enabled&&options.enabled&&options.taskbar_default);
                 let shortcut_changed=STATE.with(|s|s.borrow().prefs.start_shortcut!=options.start_shortcut);
                 if shortcut_changed&&taskbar_hidden(){sync_start_hotkey(CONTROL.with(Cell::get),options.start_shortcut);}
@@ -3661,11 +3912,25 @@ unsafe fn drain_commands() {
                 state.prefs=options;refresh(state,false);
                 if repaint||icons_changed{for b in &state.bars{InvalidateRect(b.hwnd,ptr::null(),0);}}
                 if icons_changed{for stage in &state.stages{InvalidateRect(stage.hwnd,ptr::null(),0);}}
-            });sync_win_key();
+            });sync_win_key();refresh_clipboard_listener();motion_guard::sync();battery_notices::sync();headphone_notices::sync();
                 if enable_default&&!cfg!(test)&&!crate::trial::demo_active()&&!crate::trial::benchmark_active(){start_saved_taskbar_mode();}
             },
             Command::Suspend(on)=>{
-                if on{window_effect::reset();}
+                if on{volume_osd::close(0);}
+                if on{topmost::reset();}
+                if on{capture_access::reset();}
+                if on{shelf::reset();}
+                if on{news::reset();}
+                if on{weather_panel::reset();}
+                if on{snap_layout::close_for(ptr::null_mut());}
+                if on{window_geometry::cancel();}
+                if on{show_desktop::pause();}
+                if on{window_motion::cancel();}
+                if on{overview::close_for(ptr::null_mut());}
+                if on{motion_guard::stop();}
+                if on{comfort::reset();}
+                if on{app_previews::close_for(ptr::null_mut());}
+                if on{window_effect::reset();shell_menu::close();}
                 if on&&(taskbar_active()||taskbar_retry_pending()){
                     cancel_taskbar_retry();
                     TASKBAR_RESUME.set(true);
@@ -3675,12 +3940,22 @@ unsafe fn drain_commands() {
                     }
                 }
                 update_state(|state|{if state.suspended!=on{state.suspended=on;refresh(state,!on);}});
+                battery_notices::sync();
+                headphone_notices::sync();
+                refresh_clipboard_listener();
                 if !on&&TASKBAR_RESUME.replace(false){schedule_taskbar_retry();}
                 sync_win_key();
             },
             Command::Taskbar(hidden)=>set_taskbar_hidden(hidden),
-            Command::Stop=>{control_center::inline_config(CONTROL.with(Cell::get),None);EndMenu();PostQuitMessage(0);},
+            Command::Stop=>{shell_menu::close();stage_peek::close(ptr::null_mut());control_center::inline_config(CONTROL.with(Cell::get),None);EndMenu();PostQuitMessage(0);},
             Command::Focus=>focus_dock(),
+            #[cfg(test)] Command::FollowSample{screens,point,blocked,at,reply}=>{
+                if let Some(screens)=screens{update_state(|s|{s.screens=screens;refresh(s,false);});}
+                follow_display::fixture_sample(point,blocked,at);
+                let snapshot=STATE.with(|s|{let s=s.borrow();(s.bars.iter().map(|b|(b.hwnd as usize,b.bounds)).collect(),
+                    s.stages.iter().map(|b|b.hwnd as usize).collect(),follow_display::fixture_armed())});
+                let _=reply.send(snapshot);
+            },
             #[cfg(test)] Command::InspectSettings{reply}=>{
                 let all=windows(false);
                 let items=STATE.with(|s|{
@@ -3740,15 +4015,15 @@ unsafe fn focus_dock(){
 }
 fn run(options:Options,owner:usize,commands:mpsc::Receiver<Command>,events:mpsc::Sender<Event>,ready:mpsc::SyncSender<Result<usize,String>>) {
     unsafe {
-        use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED};
-        let com=CoInitializeEx(None,COINIT_APARTMENTTHREADED);
+        use windows::Win32::System::WinRT::{RoInitialize,RoUninitialize,RO_INIT_SINGLETHREADED};
+        let com=RoInitialize(RO_INIT_SINGLETHREADED);
         let class=wide(CLASS);
         let mut wc:WNDCLASSEXW=mem::zeroed();
         wc.cbSize=mem::size_of::<WNDCLASSEXW>() as u32;wc.lpfnWndProc=Some(proc);wc.style=CS_DBLCLKS;
         wc.hInstance=GetModuleHandleW(ptr::null());wc.lpszClassName=class.as_ptr();
         wc.hCursor=LoadCursorW(ptr::null_mut(),IDC_ARROW);
         if RegisterClassExW(&wc)==0 && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS{
-            let _=ready.send(Err(format!("Register Dock class: {}",GetLastError())));if com.is_ok(){CoUninitialize();}return;
+            let _=ready.send(Err(format!("Register Dock class: {}",GetLastError())));if com.is_ok(){RoUninitialize();}return;
         }
         let preview_class=wide(PREVIEW_CLASS);
         wc.lpszClassName=preview_class.as_ptr();wc.lpfnWndProc=Some(previews::destination_proc);
@@ -3758,7 +4033,7 @@ fn run(options:Options,owner:usize,commands:mpsc::Receiver<Command>,events:mpsc:
         wc.lpszClassName=rail_class.as_ptr();wc.lpfnWndProc=Some(stage_rail_proc);RegisterClassExW(&wc);
         SHELL_MESSAGE.with(|id|id.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr())));
         let control=CreateWindowExW(WS_EX_TOOLWINDOW,class.as_ptr(),wide("TLauncher Dock controller").as_ptr(),WS_POPUP,0,0,0,0,ptr::null_mut(),ptr::null_mut(),wc.hInstance,ptr::null());
-        if control.is_null(){let _=ready.send(Err(format!("Create Dock controller: {}",GetLastError())));if com.is_ok(){CoUninitialize();}return;}
+        if control.is_null(){let _=ready.send(Err(format!("Create Dock controller: {}",GetLastError())));if com.is_ok(){RoUninitialize();}return;}
         CONTROL.with(|c|c.set(control));DIRTY.with(|c|c.set(false));
         internal_app::listen(control);
         let shell_hook=RegisterWindowMessageW(wide("SHELLHOOK").as_ptr());
@@ -3769,10 +4044,14 @@ fn run(options:Options,owner:usize,commands:mpsc::Receiver<Command>,events:mpsc:
         OWNER.with(|o|o.set(owner as HWND));
         COMMANDS.with(|c|{c.replace(Some(commands));});EVENTS.with(|e|{e.replace(Some(events));});
         update_state(|state|{state.prefs=options;refresh(state,false);});
+        battery_notices::sync();
+        headphone_notices::sync();
+        refresh_clipboard_listener();
         publish_taskbar(false,TaskbarMode::Compatibility,taskbar_guard::current(),"Startup","");
         sync_win_key();
         let mut hooks=Vec::new();
         for (low,high) in [(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND),(EVENT_SYSTEM_MINIMIZESTART,EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART,EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_CREATE,EVENT_OBJECT_HIDE),(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_NAMECHANGE)] {
             let hook=SetWinEventHook(low,high,ptr::null_mut(),Some(window_event),0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
             if !hook.is_null(){hooks.push(hook);}else{emit(Event::Error(format!("Window event hook fallback: {}",GetLastError())));}
@@ -3786,16 +4065,35 @@ fn run(options:Options,owner:usize,commands:mpsc::Receiver<Command>,events:mpsc:
             start_saved_taskbar_mode();
         }
         let mut msg:MSG=mem::zeroed();
-        while GetMessageW(&mut msg,ptr::null_mut(),0,0)>0{
-            if !utilities::route_panel_keyboard(&msg){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        'dock_messages:loop{
+            if window_effect::active()||window_motion::active()||window_geometry::active(){
+                // Follow the compositor's single-frame queue while animating.
+                // Message input wakes this wait immediately. No polling at rest.
+                let clock=if window_geometry::active(){window_geometry::frame_ready()}else if window_motion::active(){window_motion::frame_ready()}else{window_effect::frame_ready()};
+                let count=u32::from(!clock.is_null());
+                let timeout=if count==0{12}else{100};
+                let result=MsgWaitForMultipleObjectsEx(count,if count==0{ptr::null()}else{&clock},timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                if result==WAIT_TIMEOUT||(count==1&&result==WAIT_OBJECT_0){if window_geometry::active(){window_geometry::tick();}else if window_motion::active(){window_motion::tick();}else{window_effect::timer();}}
+                for _ in 0..64{
+                    if PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)==0{break;}
+                    if msg.message==WM_QUIT{break 'dock_messages;}
+                    if !utilities::route_panel_keyboard(&msg){TranslateMessage(&msg);DispatchMessageW(&msg);}
+                }
+            }else{
+                if GetMessageW(&mut msg,ptr::null_mut(),0,0)<=0{break;}
+                if !utilities::route_panel_keyboard(&msg){TranslateMessage(&msg);DispatchMessageW(&msg);}
+            }
         }
-        window_effect::reset();
+        topmost::shutdown();snap_layout::close_for(ptr::null_mut());window_geometry::cancel();show_desktop::reset();window_motion::cancel();window_effect::reset();motion_guard::stop();
+        follow_display::shutdown();
+        clipboard_history::configure(control,false,0);
         if taskbar_active(){show_taskbar(taskbar_guard::Exit::Requested,"Đã hiện lại thanh tác vụ khi thoát Deskland.");}
         WIN_KEY.with(|s|drop(s.borrow_mut().take()));
-        for hook in hooks{UnhookWinEvent(hook);}KillTimer(control,1);KillTimer(control,2);
+        shell_menu::shutdown();
+        for hook in hooks{UnhookWinEvent(hook);}KillTimer(control,1);KillTimer(control,2);KillTimer(control,volume_keys::TIMER);
         update_state(|s|{s.appbars.clear();s.workspaces.recover_for_exit();for b in s.bars.drain(..){DestroyWindow(b.hwnd);}for mut b in s.stages.drain(..){destroy_stage(&mut b);}});
         SURFACES.with(|s|s.borrow_mut().clear());STAGE_SURFACES.with(|s|s.borrow_mut().clear());ATLAS.with(|a|a.borrow_mut().take());
-        utilities::close_panels();UTILITIES.with(|u|u.borrow_mut().take());UTILITY_ANCHOR.with(|a|a.set(None));
+        battery_notices::reset();headphone_notices::reset();volume_osd::close(0);capture_access::reset();shelf::reset();news::reset();weather_panel::reset();comfort::reset();utilities::close_panels();UTILITIES.with(|u|u.borrow_mut().take());UTILITY_ANCHOR.with(|a|a.set(None));
         if ATTENTION_MSG.with(|id|id.replace(0))!=0{DeregisterShellHookWindow(control);}
         ATTENTION.with(|queue|queue.borrow_mut().clear());
         internal_app::unlisten(control);
@@ -3804,7 +4102,7 @@ fn run(options:Options,owner:usize,commands:mpsc::Receiver<Command>,events:mpsc:
         OWNER.with(|o|o.set(ptr::null_mut()));
         COMMANDS.with(|c|{c.take();});EVENTS.with(|e|{e.take();});STATE.with(|s|{s.take();});
         perf::finish();
-        if com.is_ok(){CoUninitialize();}
+        if com.is_ok(){RoUninitialize();}
     }
 }
 #[cfg(test)]
@@ -3944,6 +4242,24 @@ mod tests{
         assert_eq!(global.len(),1);assert_eq!(global[0].hwnd,2 as HWND);assert_eq!(global[0].count,2);
     }
     #[test] fn settings_serialization(){let p=Preferences{pinned:vec!["C:\\A\\foo.exe".into()],all_windows:true,stage_side:"right".into(),..Default::default()};assert_eq!(Preferences::from_json(&p.json()),p);}
+    #[test] fn hidden_dock_apps_preserve_stage_sources_counts_pins_and_profile_roundtrip(){
+        let screen=rect([0,0,1920,1080]);
+        let windows=vec![AppWindow{hwnd:1 as HWND,title:"Alpha one".into(),path:"C:\\Apps\\alpha.exe".into(),rect:screen,stage_aumid:None},
+            AppWindow{hwnd:2 as HWND,title:"Alpha two".into(),path:"C:\\Apps\\alpha.exe".into(),rect:screen,stage_aumid:None}];
+        let mut prefs=Preferences::default();let visible=item_list(&windows,screen,&prefs);assert_eq!(visible[0].count,2);
+        Edit::HideApp("c:\\apps\\ALPHA.EXE".into()).apply(&mut prefs);assert!(item_list(&windows,screen,&prefs).is_empty());
+        assert_eq!(Preferences::from_json(&prefs.json()).hidden_apps,prefs.hidden_apps);
+        // Dock filtering does not remove the windows from the shared inventory
+        // used by Stage/Show Desktop or mutate their HWNDs/native visibility.
+        let cards=workspaces::Workspaces::default().cards("main",screen,&[screen],&windows,false,true,ptr::null_mut());
+        assert_eq!(cards.iter().map(|c|c.members.len()).sum::<usize>(),2);assert_eq!(windows.len(),2);
+        Edit::ShowHiddenApp(Some("C:\\Apps\\alpha.exe".into())).apply(&mut prefs);assert_eq!(item_list(&windows,screen,&prefs)[0].count,2);
+        Edit::HideApp(windows[0].path.clone()).apply(&mut prefs);Edit::Pin(windows[0].path.clone()).apply(&mut prefs);
+        assert!(prefs.hidden_apps.is_empty());assert!(item_list(&windows,screen,&prefs)[0].pinned);
+        Edit::HideApp(windows[0].path.clone()).apply(&mut prefs);assert!(prefs.hidden_apps.is_empty(),"pinned app cannot be hidden");
+        Edit::Unpin(windows[0].path.clone()).apply(&mut prefs);Edit::HideApp(windows[0].path.clone()).apply(&mut prefs);
+        Edit::ShowHiddenApp(None).apply(&mut prefs);assert!(prefs.hidden_apps.is_empty());
+    }
     #[test] fn unpinned_global_dock_prefers_local_window_and_keeps_remote_fallback(){
         let windows=vec![
             AppWindow{hwnd:1 as HWND,title:"remote".into(),path:"C:\\Apps\\alpha.exe".into(),rect:rect([100,0,700,900]),stage_aumid:None},

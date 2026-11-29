@@ -1,4 +1,4 @@
-//! Bounded WGC source cache for Stage. Frames stay in this process and never
+//! Shared static/WGC source cache for Stage and motion. Frames never
 //! touch the filesystem. Capture is scoped to a permitted top-level window.
 use std::{sync::mpsc,time::{Duration,Instant}};
 use std::{cell::RefCell,collections::HashMap,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},thread::JoinHandle};
@@ -7,11 +7,11 @@ use windows_sys::Win32::{Foundation::HWND,UI::WindowsAndMessaging::{WM_APP,PostM
 use windows::{
     core::{factory, Interface},
     Foundation::TypedEventHandler,
-    Graphics::{Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
+    Graphics::{Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,IGraphicsCaptureSessionStatics,IDirect3D11CaptureFramePoolStatics2},
         DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}},
-    Win32::{Foundation::{HMODULE, HWND as OwnedWindow}, Graphics::{
-        Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*,
-        Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice, IDXGIAdapter}},
+    Win32::{Foundation::HWND as OwnedWindow, Graphics::{
+        Direct3D11::*,
+        Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice}},
         System::WinRT::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
             Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -35,64 +35,93 @@ fn step<T>(s:&str,r:windows::core::Result<T>)->Result<T,String>{
 struct Apartment;
 impl Apartment {
     unsafe fn enter()->Result<Self,String>{
+        retain_capture_code()?;
         step("RoInitialize",RoInitialize(RO_INIT_MULTITHREADED)).map(|_|Self)
     }
 }
 impl Drop for Apartment { fn drop(&mut self){unsafe{RoUninitialize();}} }
 
-struct CaptureDevice {
-    device:ID3D11Device, context:ID3D11DeviceContext, winrt:IDirect3DDevice,
+fn retain_capture_code()->Result<(),String>{
+    // WGC Close() can leave internal DComp callbacks draining after the last
+    // apartment exits. A verified hosted dump reached unloaded callback code
+    // in dcomp.dll despite scoped factories and closed session/pool. Retain
+    // only the trusted OS module for process lifetime, never a capture session,
+    // device, apartment, worker or texture. Do not guess a safe unload delay.
+    static CODE:std::sync::OnceLock<Result<(),String>>=std::sync::OnceLock::new();
+    CODE.get_or_init(||unsafe{
+        use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW,LOAD_LIBRARY_SEARCH_SYSTEM32};
+        let module=LoadLibraryExW(crate::desktop::wide("GraphicsCapture.dll").as_ptr(),std::ptr::null_mut(),LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module.is_null(){Err(format!("Windows capture runtime unavailable: {}",windows_sys::Win32::Foundation::GetLastError()))}
+        else{Ok(())} // Intentional process-lifetime OS code reference, released by process exit.
+    }).clone()
 }
-impl Drop for CaptureDevice{
-    fn drop(&mut self){
-        unsafe{
-            // Release deferred D3D11 references before dropping the immediate
-            // context and its DXGI device (also on cancellation).
-            self.context.ClearState();
-            self.context.Flush();
-        }
-    }
+
+struct CaptureDevice {
+    winrt:IDirect3DDevice, gpu:Arc<crate::shell_gpu::ShellGpu>,
 }
 impl CaptureDevice {
     unsafe fn new()->Result<Self,String>{
-        if !step("WGC support",GraphicsCaptureSession::IsSupported())?{
+        // Generated static WinRT calls cache factory pointers process-wide.
+        // This worker deliberately releases its apartment and may be restarted;
+        // never reuse a factory from an apartment that RoUninitialize unloaded.
+        // Keep each activation factory scoped to the initialized caller instead.
+        let support=step("WGC support factory",factory::<GraphicsCaptureSession,IGraphicsCaptureSessionStatics>())?;
+        let mut supported=false;
+        step("WGC support",(support.vtable().IsSupported)(support.as_raw(),&mut supported).ok())?;
+        if !supported{
             return Err("WGC not supported on this session".into());
         }
-        let mut device=None;
-        let mut context=None;
-        step("D3D11 hardware device",D3D11CreateDevice(None::<&IDXGIAdapter>,D3D_DRIVER_TYPE_HARDWARE,
-            HMODULE::default(),D3D11_CREATE_DEVICE_BGRA_SUPPORT,None,D3D11_SDK_VERSION,
-            Some(&mut device),None,Some(&mut context)))?;
-        let device=device.ok_or("missing D3D11 device")?;
-        let context=context.ok_or("missing D3D11 context")?;
-        let dxgi=step("DXGI device",device.cast::<IDXGIDevice>())?;
+        let gpu=step("D3D11 shell device",crate::shell_gpu::ShellGpu::acquire())?;
+        let dxgi=step("DXGI device",gpu.device.cast::<IDXGIDevice>())?;
         let inspectable=step("WinRT D3D11 device",CreateDirect3D11DeviceFromDXGIDevice(&dxgi))?;
         let winrt=step("IDirect3DDevice",inspectable.cast::<IDirect3DDevice>())?;
-        Ok(Self{device,context,winrt})
+        Ok(Self{gpu,winrt})
     }
     unsafe fn frame(&self,hwnd:HWND,valid:impl Fn()->bool,limit:usize,wait:Duration,timing:Option<&CaptureTimingHandle>)->Result<Frame,String>{
+        match self.capture(hwnd,valid,limit,wait,timing,false,None)?{
+            MotionFrame::Cpu(frame)=>Ok(frame),_=>Err("unexpected GPU capture reply".into())
+        }
+    }
+    unsafe fn capture(&self,hwnd:HWND,valid:impl Fn()->bool,limit:usize,wait:Duration,timing:Option<&CaptureTimingHandle>,gpu_only:bool,
+        stream:Option<(&mpsc::SyncSender<Result<MotionFrame,String>>,usize)>)->Result<MotionFrame,String>{
         if !valid(){return Err("window identity, visibility or affinity denied".into());}
+        record(timing,|t|t.capture_backend=Some(if stream.is_some(){"wgc-live"}else{"wgc-snapshot"}));
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
         if GetAncestor(hwnd,GA_ROOT)!=hwnd{return Err("WGC requires a top-level HWND".into());}
-        let Self{device,context,winrt}=self;
+        let Self{gpu,winrt}=self;
         let init=Instant::now(); let interop=step("WGC item factory",factory::<GraphicsCaptureItem,IGraphicsCaptureItemInterop>())?;
         let item:GraphicsCaptureItem=step("CreateForWindow",interop.CreateForWindow(OwnedWindow(hwnd)))?;
         let size=step("WGC item size",item.Size())?;
-        if size.Width<1||size.Height<1||!budget(size.Width,size.Height){return Err("window exceeds capture budget".into());}
-        let pool=step("frame pool",Direct3D11CaptureFramePool::CreateFreeThreaded(
-            winrt,DirectXPixelFormat::B8G8R8A8UIntNormalized,1,size))?;
+        if size.Width<1||size.Height<1||!(if gpu_only{gpu_capture_budget(gpu,size.Width,size.Height)}else{budget(size.Width,size.Height)}){return Err("window exceeds capture budget".into());}
+        let pool_factory=step("frame pool factory",factory::<Direct3D11CaptureFramePool,IDirect3D11CaptureFramePoolStatics2>())?;
+        let mut raw=std::ptr::null_mut();
+        step("frame pool",(pool_factory.vtable().CreateFreeThreaded)(pool_factory.as_raw(),
+            winrt.as_raw(),DirectXPixelFormat::B8G8R8A8UIntNormalized,1,size,&mut raw).ok())?;
+        if raw.is_null(){return Err("missing WGC frame pool".into());}
+        let pool=Direct3D11CaptureFramePool::from_raw(raw);
         let result=(||{
             let session=step("capture session",pool.CreateCaptureSession(&item))?;
             let result=(||{
                 step("omit cursor",session.SetIsCursorCaptureEnabled(false))?;
+                // Same request as FluidWin viva.h; API success alone does not
+                // prove Windows honored borderless capture. Keep it in evidence.
+                let border_set=session.SetIsBorderRequired(false);
+                let border_get=session.IsBorderRequired();
+                record(timing,|t|{
+                    t.borderless_request=border_set.is_ok();t.border_required=border_get.as_ref().ok().copied();
+                    t.border_set_hresult=Some(border_set.as_ref().err().map_or(0,|e|e.code().0));
+                    t.border_get_hresult=Some(border_get.as_ref().err().map_or(0,|e|e.code().0));
+                });
                 let (tx,rx)=mpsc::sync_channel(1);
                 let notify=TypedEventHandler::new(move|_,_|{let _=tx.try_send(());Ok(())});
                 let token=step("frame event",pool.FrameArrived(&notify))?;
                 let result=(||{
                     step("StartCapture",session.StartCapture())?;
+                    let mut delivered=false;let mut retained:Option<GpuFrame>=None;let mut saved_crop=None;
+                    loop{
                     record(timing,|t|t.capture_init_ms=elapsed(init)); let mut arrived=false;
                     let started=Instant::now();
-                    while started.elapsed()<wait{
+                    while started.elapsed()<wait||(stream.is_some()&&delivered){
                         if !valid(){return Err("capture cancelled".into());}
                         let interval=25;
                         match rx.recv_timeout(Duration::from_millis(interval)){
@@ -106,7 +135,7 @@ impl CaptureDevice {
                     let frame=step("read first frame",pool.TryGetNextFrame())?;
                     let result=(||{
                         let size=step("frame content size",frame.ContentSize())?;
-                        if size.Width<1||size.Height<1||!budget(size.Width,size.Height){
+                        if size.Width<1||size.Height<1||!(if gpu_only{gpu_capture_budget(gpu,size.Width,size.Height)}else{budget(size.Width,size.Height)}){
                             return Err("window resized beyond capture limit".into());
                         }
                         let surface=step("frame surface",frame.Surface())?;
@@ -116,22 +145,68 @@ impl CaptureDevice {
                         texture.GetDesc(&mut desc);
                         let (w,h)=(size.Width as u32,size.Height as u32);
                         if desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.Width<w||desc.Height<h||
-                            !budget(desc.Width as i32,desc.Height as i32)||desc.SampleDesc.Count!=1{
+                            desc.SampleDesc.Count!=1{
                             return Err("unexpected WGC texture format or size".into());
+                        }
+                        if gpu_only {
+                            use windows_sys::Win32::{Foundation::RECT, Graphics::Dwm::{DwmGetWindowAttribute,DWMWA_EXTENDED_FRAME_BOUNDS},UI::WindowsAndMessaging::GetWindowRect};
+                            let mut wr:RECT=std::mem::zeroed();let mut visible:RECT=std::mem::zeroed();
+                            if GetWindowRect(hwnd,&mut wr)==0 || DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS as u32,(&mut visible as *mut RECT).cast(),std::mem::size_of::<RECT>() as u32)<0{return Err("capture bounds unavailable".into());}
+                            // Crop only documented invisible resize margins when
+                            // WGC includes them. Never trim application pixels.
+                            let (left,top,right,bottom)=if let Some(crop)=saved_crop{crop}else if w as i32==wr.right-wr.left&&h as i32==wr.bottom-wr.top {
+                                (visible.left-wr.left,visible.top-wr.top,visible.right-wr.left,visible.bottom-wr.top)
+                            }else if w as i32==visible.right-visible.left&&h as i32==visible.bottom-visible.top {
+                                (0,0,w as i32,h as i32)
+                            }else{return Err("capture bounds do not match window frame".into());};
+                            if left<0||top<0||right<=left||bottom<=top||right>w as i32||bottom>h as i32{return Err("invalid capture crop".into());}
+                            let mut output=desc;
+                            output.Width=(right-left) as u32;output.Height=(bottom-top) as u32;
+                            output.Usage=D3D11_USAGE_DEFAULT;output.CPUAccessFlags=0;
+                            output.BindFlags=(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET).0 as u32;
+                            output.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32;output.MipLevels=0;output.ArraySize=1;
+                            if let Some(previous)=&retained{
+                                if previous.width!=right-left||previous.height!=bottom-top{return Err("live source resized".into());}
+                            }
+                            let copied=if let Some(previous)=&retained{previous.texture.clone()}else{
+                                let mut copied=None;step("native-resolution GPU texture",gpu.device.CreateTexture2D(&output,None,Some(&mut copied)))?;
+                                copied.ok_or("missing native-resolution texture")?
+                            };
+                            let region=D3D11_BOX{left:left as u32,top:top as u32,front:0,right:right as u32,bottom:bottom as u32,back:1};
+                            gpu.context().CopySubresourceRegion(&copied,0,0,0,0,&texture,0,Some(&region));
+                            if !valid(){return Err("capture cancelled before GPU handoff".into());}
+                            record(timing,|t|t.gpu_to_gpu=true);
+                            let frame=GpuFrame{texture:copied,width:right-left,height:bottom-top,gpu:gpu.clone(),gpu_to_gpu:true,capture_backend:if stream.is_some(){"wgc-live"}else{"wgc-snapshot"}};
+                            if stream.is_some(){retained=Some(frame.clone());saved_crop=Some((left,top,right,bottom));}
+                            record(timing,|t|t.live_frames+=u64::from(stream.is_some()));
+                            return Ok(MotionFrame::Gpu(frame));
                         }
                         desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;
                         desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as _;desc.MiscFlags=0;
                         let readback=Instant::now(); let mut staging=None;
-                        step("WGC staging texture",device.CreateTexture2D(&desc,None,Some(&mut staging)))?;
+                        step("WGC staging texture",gpu.device.CreateTexture2D(&desc,None,Some(&mut staging)))?;
                         let staging=staging.ok_or("missing staging texture")?;
                         let region=D3D11_BOX{left:0,top:0,front:0,right:w,bottom:h,back:1};
-                        context.CopySubresourceRegion(&staging,0,0,0,0,&texture,0,Some(&region));
                         let mut mapped=D3D11_MAPPED_SUBRESOURCE::default();
-                        step("WGC readback",context.Map(&staging,0,D3D11_MAP_READ,0,Some(&mut mapped)))?;
+                        {
+                            let context=gpu.context();
+                            context.CopySubresourceRegion(&staging,0,0,0,0,&texture,0,Some(&region));
+                            context.Flush();
+                        }
+                        let deadline=Instant::now()+Duration::from_millis(70);
+                        loop{
+                            let result=gpu.context().Map(&staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,Some(&mut mapped));
+                            match result{
+                                Ok(())=>break,
+                                Err(e) if e.code()==windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING
+                                    && Instant::now()<deadline&&valid()=>std::thread::sleep(Duration::from_millis(3)),
+                                Err(e)=>return Err(format!("WGC readback: {e}")),
+                            }
+                        }
                         record(timing,|t|t.readback_ms=elapsed(readback)); let downsample=Instant::now(); let (dw,dh)=thumb_size(w as usize,h as usize,limit);
                         let ptr=mapped.pData as *const u8;
                         if ptr.is_null()||mapped.RowPitch<(w*4){
-                            context.Unmap(&staging,0);
+                            gpu.context().Unmap(&staging,0);
                             return Err("invalid staging mapping".into());
                         }
                         let stride=mapped.RowPitch as usize;
@@ -140,13 +215,20 @@ impl CaptureDevice {
                             // form a slice over the driver's row padding.
                             std::slice::from_raw_parts(ptr.add(y*stride),w as usize*4)
                         });
-                        context.Unmap(&staging,0);
+                        gpu.context().Unmap(&staging,0);
                         if !valid(){return Err("window changed during capture".into());}
                         record(timing,|t|t.downsample_ms=elapsed(downsample)); if !bytes.chunks_exact(4).any(|p|p[0]|p[1]|p[2]!=0){return Err("capture was blank".into());}
-                        Ok((bytes,dw as i32,dh as i32))
+                        Ok(MotionFrame::Cpu((bytes,dw as i32,dh as i32)))
                     })();
                     let _=frame.Close();
-                    result
+                    if let Some((sink,controller))=stream{
+                        let frame=result?;
+                        if !delivered{
+                            sink.send(Ok(frame)).map_err(|_|"live consumer closed".to_string())?;delivered=true;
+                            PostMessageW(controller as HWND,READY,0,0);
+                        }
+                    }else{return result;}
+                    }
                 })();
                 let _=pool.RemoveFrameArrived(token);
                 result
@@ -162,7 +244,17 @@ impl CaptureDevice {
 pub(super) unsafe fn frame(hwnd:HWND,valid:impl Fn()->bool)->Result<Frame,String>{
     if !valid(){return Err("window identity, visibility or affinity denied".into());}
     let _apartment=Apartment::enter()?;
-    CaptureDevice::new()?.frame(hwnd,valid,360,Duration::from_secs(2),None)
+    CaptureDevice::new()?.frame(hwnd,valid,CARD_EDGE,Duration::from_secs(2),None)
+}
+#[cfg(test)]
+pub(super) unsafe fn gpu_frame(hwnd:HWND,valid:impl Fn()->bool)->Result<MotionFrame,String>{
+    let _apartment=Apartment::enter()?;
+    CaptureDevice::new()?.capture(hwnd,valid,MOTION_EDGE,Duration::from_secs(2),None,true,None)
+}
+#[cfg(test)]
+pub(super) unsafe fn fixture_live_gpu(hwnd:HWND,valid:impl Fn()->bool,sink:&mpsc::SyncSender<Result<MotionFrame,String>>,timing:&CaptureTimingHandle)->Result<MotionFrame,String>{
+    let _apartment=Apartment::enter()?;
+    CaptureDevice::new()?.capture(hwnd,valid,MOTION_EDGE,Duration::from_secs(2),Some(timing),true,Some((sink,0)))
 }
 
 pub(super) const READY:u32=WM_APP+58;
@@ -323,11 +415,96 @@ impl Preview{
     }
 }
 pub(super) type Frame=(Vec<u8>,i32,i32);
+#[derive(Clone)]
+pub(super) struct GpuFrame{
+    pub texture:ID3D11Texture2D,pub width:i32,pub height:i32,pub gpu:Arc<crate::shell_gpu::ShellGpu>,
+    pub gpu_to_gpu:bool,pub capture_backend:&'static str,
+}
+#[cfg(test)]impl GpuFrame{
+    pub(super) unsafe fn fixture_pixels(&self)->Result<Vec<u8>,String>{
+        let context=self.gpu.context();let mut desc=D3D11_TEXTURE2D_DESC::default();self.texture.GetDesc(&mut desc);
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.MiscFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ.0 as u32;desc.MipLevels=1;
+        let mut staging=None;step("fixture source readback texture",self.gpu.device.CreateTexture2D(&desc,None,Some(&mut staging)))?;
+        let staging=staging.ok_or("missing fixture source readback texture")?;context.CopySubresourceRegion(&staging,0,0,0,0,&self.texture,0,None);
+        let mut mapped=D3D11_MAPPED_SUBRESOURCE::default();step("fixture source readback map",context.Map(&staging,0,D3D11_MAP_READ,0,Some(&mut mapped)))?;
+        let row=self.width as usize*4;let mut pixels=vec![0;row*self.height as usize];
+        let result=if mapped.pData.is_null()||(mapped.RowPitch as usize)<row{Err("invalid fixture source mapping".into())}else{
+            for y in 0..self.height as usize{std::ptr::copy_nonoverlapping(mapped.pData.cast::<u8>().add(y*mapped.RowPitch as usize),pixels.as_mut_ptr().add(y*row),row);}Ok(pixels)
+        };context.Unmap(&staging,0);result
+    }
+}
+#[derive(Clone)]
+pub(super) enum MotionFrame{Cpu(Frame),Gpu(GpuFrame)}
+impl MotionFrame {
+    pub fn size(&self)->(i32,i32){match self{Self::Cpu((_,w,h))=>(*w,*h),Self::Gpu(f)=>(f.width,f.height)}}
+}
+fn gpu_capture_budget(gpu:&crate::shell_gpu::ShellGpu,w:i32,h:i32)->bool{
+    #[cfg(target_env="msvc")]
+    unsafe{
+        extern "C" {fn tlauncher_fluidwin_capture_budget(device:*mut std::ffi::c_void)->u64;}
+        w>0&&h>0&&w<=16384&&h<=16384&&((w as u64)*(h as u64)*16/3)<=tlauncher_fluidwin_capture_budget(gpu.device.as_raw())
+    }
+    #[cfg(not(target_env="msvc"))] {let _=gpu;budget(w,h)}
+}
+
+// Same worker/device/renderer as live capture. Static photos follow original
+// genio::cattura's uncovered screen / bounded stampa routes; never make a
+// thumbnail or invent alpha for shaped/layered/rounded sources.
+pub(super) unsafe fn static_motion_frame(hwnd:HWND,valid:impl Fn()->bool,timing:Option<&CaptureTimingHandle>,allow_print:bool)->Result<Option<MotionFrame>,String>{
+    #[cfg(target_env="msvc")]
+    {
+        use windows_sys::Win32::{Foundation::RECT,Graphics::Dwm::{DwmGetWindowAttribute,DWMWA_EXTENDED_FRAME_BOUNDS},UI::WindowsAndMessaging::{GetWindowRect,GetWindowThreadProcessId}};
+        use std::ffi::c_void;
+        extern "C"{
+            fn tlauncher_fluidwin_capture_budget(device:*mut c_void)->u64;
+            fn tlauncher_fluidwin_static_capture(hwnd:HWND,pid:u32,tid:u32,outer:*const RECT,visible:*const RECT,max_pixels:u64,allow_print:i32,out:*mut *mut c_void)->i32;
+            fn tlauncher_fluidwin_static_pixels(photo:*mut c_void,w:*mut i32,h:*mut i32,backend:*mut i32)->*const u32;
+            fn tlauncher_fluidwin_static_free(photo:*mut c_void);
+        }
+        struct Photo(*mut c_void);
+        impl Drop for Photo{fn drop(&mut self){unsafe{tlauncher_fluidwin_static_free(self.0);}}}
+        if !valid(){return Err("static capture policy denied".into());}
+        let mut outer:RECT=std::mem::zeroed();let mut visible:RECT=std::mem::zeroed();let mut pid=0;
+        let tid=GetWindowThreadProcessId(hwnd,&mut pid);
+        if tid==0||GetWindowRect(hwnd,&mut outer)==0||DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS as u32,(&mut visible as *mut RECT).cast(),std::mem::size_of::<RECT>() as u32)<0{return Err("static capture bounds unavailable".into());}
+        let started=Instant::now();let gpu=step("static shared GPU",crate::shell_gpu::ShellGpu::acquire())?;
+        record(timing,|t|t.device_ms=elapsed(started));
+        let allowance=tlauncher_fluidwin_capture_budget(gpu.device.as_raw());
+        let mut raw=std::ptr::null_mut();let start=Instant::now();
+        let status=tlauncher_fluidwin_static_capture(hwnd,pid,tid,&outer,&visible,allowance.saturating_mul(3)/16,allow_print as i32,&mut raw);
+        let photo=Photo(raw);
+        record(timing,|t|t.first_frame_ms=elapsed(start));
+        if !valid(){return Err("static capture cancelled before handoff".into());}
+        if status==1{return Ok(None);} // Unsupported alpha/shape retains WGC.
+        if status!=0||raw.is_null(){return Err(format!("static snapshot refused ({status})"));}
+        let (mut w,mut h,mut backend)=(0,0,0);
+        let pixels=tlauncher_fluidwin_static_pixels(photo.0,&mut w,&mut h,&mut backend);
+        if pixels.is_null()||w!=visible.right-visible.left||h!=visible.bottom-visible.top||!gpu_capture_budget(&gpu,w,h){return Err("invalid static snapshot size".into());}
+        let desc=D3D11_TEXTURE2D_DESC{Width:w as u32,Height:h as u32,MipLevels:0,ArraySize:1,Format:DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc:windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC{Count:1,Quality:0},Usage:D3D11_USAGE_DEFAULT,
+            BindFlags:(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET).0 as u32,MiscFlags:D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32,..Default::default()};
+        let mut texture=None;step("static native-resolution texture",gpu.device.CreateTexture2D(&desc,None,Some(&mut texture)))?;
+        let texture=texture.ok_or("missing static texture")?;
+        gpu.context().UpdateSubresource(&texture,0,None,pixels.cast(),w as u32*4,0);
+        if !valid(){return Err("static capture cancelled after upload".into());}
+        record(timing,|t|{t.gpu_to_gpu=false;t.capture_backend=Some(if backend==1{"gdi-uncovered-screen"}else{"printwindow-static"});t.cpu_snapshot_bytes=w as u64*h as u64*4;});
+        Ok(Some(MotionFrame::Gpu(GpuFrame{texture,width:w,height:h,gpu,gpu_to_gpu:false,capture_backend:if backend==1{"gdi-uncovered-screen"}else{"printwindow-static"}})))
+    }
+    #[cfg(not(target_env="msvc"))]{let _=(hwnd,valid,timing,allow_print);Ok(None)}
+}
+pub(super) const MOTION_EDGE:usize=1024;
+const CARD_EDGE:usize=360;
+fn motion_size(w:i32,h:i32,stamp:&Stamp)->bool{
+    // Allow for the difference between GetWindowRect and the captured frame's
+    // invisible resize border. Do not animate a magnified Stage thumbnail.
+    let wanted=stamp.i.max(stamp.j).min(MOTION_EDGE as i32);
+    w.max(h)>=wanted-(wanted/20).min(24)
+}
 fn shrink_transition_frame(frame:&mut Frame)->bool{
     let (bytes,w,h)=frame;
-    if (*w).max(*h)<=360{return false;}
+    if (*w).max(*h)<=CARD_EDGE as i32{return false;}
     let (sw,sh)=(*w as usize,*h as usize);
-    let (dw,dh)=thumb_size(sw,sh,360);
+    let (dw,dh)=thumb_size(sw,sh,CARD_EDGE);
     *bytes=super::stage_projection::downsample_rows(sw,sh,dw,dh,|y|&bytes[y*sw*4..(y+1)*sw*4]);
     *w=dw as i32;*h=dh as i32;
     true
@@ -356,6 +533,7 @@ const MAX_AGE:Duration=Duration::from_secs(30*60);
 struct Stamp{i:i32,j:i32,title:String}
 #[derive(Default)]
 struct Source{
+    gpu_frame:Option<GpuFrame>,
     frame:Option<Frame>, revision:u64, transition_revision:Option<u64>, last_used:Option<Instant>,
     stamp:Option<Stamp>, dirty:bool, retry:Option<Instant>, captured_at:Option<Instant>,
 }
@@ -372,10 +550,14 @@ struct Job{
     source:WindowIdentity, stamp:Stamp, live:Arc<AtomicBool>,
     receiver:mpsc::Receiver<Result<Frame,String>>,
 }
-#[derive(Clone,Default,serde::Serialize)]
+#[derive(Clone,Debug,Default,serde::Serialize)]
 pub(super) struct CaptureTiming{
     pub queue_ms:u64,pub device_ms:u64,pub capture_init_ms:u64,pub first_frame_ms:u64,
     pub readback_ms:u64,pub downsample_ms:u64,
+    pub gpu_to_gpu:bool,pub borderless_request:bool,pub border_required:Option<bool>,
+    pub border_set_hresult:Option<i32>,pub border_get_hresult:Option<i32>,
+    pub live_frames:u64,
+    pub capture_backend:Option<&'static str>,pub cpu_snapshot_bytes:u64,
 }
 pub(super) type CaptureTimingHandle=Arc<Mutex<CaptureTiming>>;
 #[cfg(test)]
@@ -387,6 +569,8 @@ fn record(timing:Option<&CaptureTimingHandle>,f:impl FnOnce(&mut CaptureTiming))
 struct Request{
     source:WindowIdentity, stamp:Stamp, live:Arc<AtomicBool>,
     reply:mpsc::SyncSender<Result<Frame,String>>,
+    gpu_reply:Option<mpsc::SyncSender<Result<MotionFrame,String>>>,
+    stream:bool,
     limit:usize,wait:Duration,queued:Instant,timing:Option<CaptureTimingHandle>,
 }
 struct Worker{sender:mpsc::SyncSender<Request>,thread:JoinHandle<()>}
@@ -410,15 +594,24 @@ impl Worker{
                     let delay=FIXTURE_TRANSITION_DELAY_MS.load(Ordering::Relaxed);
                     if delay!=0{std::thread::sleep(Duration::from_millis(delay));}
                 }
-                let valid=||req.live.load(Ordering::Relaxed)&&stamp(req.source).as_ref()==Some(&req.stamp);
+                let valid=||req.live.load(Ordering::Relaxed)&&stamp(req.source).is_some_and(|s|
+                    if req.stream{s.i==req.stamp.i&&s.j==req.stamp.j}else{s==req.stamp});
                 let result=(||{
-                    if let Err(reason)=&apartment{return Err(reason.clone());}
                     if !valid(){return Err("capture cancelled".into());}
-                    if device.is_none(){let start=Instant::now();let result=CaptureDevice::new();record(req.timing.as_ref(),|t|t.device_ms=elapsed(start));device=Some(result?);}
-                    device.as_ref().unwrap().frame(req.source.hwnd as HWND,valid,req.limit,req.wait,req.timing.as_ref())
+                    if req.gpu_reply.is_some()&&!req.stream{
+                        if let Some(frame)=static_motion_frame(req.source.hwnd as HWND,&valid,req.timing.as_ref(),true)?{return Ok(frame);}
+                    }
+                    if let Err(reason)=&apartment{return Err(reason.clone());}
+                    if device.as_ref().is_none_or(|d:&CaptureDevice|d.gpu.device.GetDeviceRemovedReason().is_err()){
+                        let start=Instant::now();let result=CaptureDevice::new();
+                        record(req.timing.as_ref(),|t|t.device_ms=elapsed(start));device=Some(result?);
+                    }
+                    device.as_ref().unwrap().capture(req.source.hwnd as HWND,valid,req.limit,req.wait,req.timing.as_ref(),req.gpu_reply.is_some(),
+                        if req.stream{req.gpu_reply.as_ref().map(|sender|(sender,controller))}else{None})
                 })();
                 if result.is_err()&&req.live.load(Ordering::Relaxed){device=None;}
-                let _=req.reply.send(result);
+                if let Some(reply)=req.gpu_reply{if req.stream{let _=reply.try_send(result);}else{let _=reply.send(result);}}
+                else{let _=req.reply.send(result.and_then(|frame|match frame{MotionFrame::Cpu(f)=>Ok(f),_=>Err("unexpected GPU reply".into())}));}
                 PostMessageW(controller as HWND,READY,0,0);
             }
         })?;
@@ -463,13 +656,24 @@ unsafe fn stamp(source:WindowIdentity)->Option<Stamp>{
 impl State{
     fn evict(&mut self,now:Instant){
         self.sources.retain(|_,s|s.last_used.is_some_and(|t|now.duration_since(t)<=MAX_AGE));
+        let mut gpu_keys=self.sources.iter().filter_map(|(&id,s)|s.gpu_frame.as_ref().map(|f|
+            (id,s.last_used,f.width as u64*f.height as u64*16/3))).collect::<Vec<_>>();
+        gpu_keys.sort_unstable_by_key(|(_,t,_)|*t);
+        let mut gpu_bytes:u64=gpu_keys.iter().map(|(_,_,bytes)|*bytes).sum();
+        for (id,_,bytes) in gpu_keys{
+            let open=unsafe{windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(id.hwnd as HWND)==0};
+            if open||gpu_bytes>64*1024*1024{
+                if let Some(entry)=self.sources.get_mut(&id){entry.gpu_frame=None;}
+                gpu_bytes-=bytes;
+            }
+        }
         for entry in self.sources.values_mut(){
             if entry.captured_at.is_some_and(|t|now.duration_since(t)>Duration::from_secs(15))
                 &&entry.frame.as_mut().is_some_and(shrink_transition_frame){
                 entry.revision^=1u64<<63;
             }
             if entry.captured_at.is_some_and(|t|now.duration_since(t)>MAX_AGE){
-                entry.frame=None;entry.captured_at=None;
+                entry.frame=None;entry.gpu_frame=None;entry.captured_at=None;
             }
         }
         let frame_bytes=|s:&Source|s.frame.as_ref().map_or(0,|f|f.0.len());
@@ -536,7 +740,7 @@ pub(super) fn sync(targets:&[Target],controller:HWND,enabled:bool,foreground:usi
         // Reserve enough for the worst possible 360px square frame per
         // selected source. Prioritize front cards across displays. Deeper
         // layers can use DWM and never thrash this bounded snapshot cache.
-        let max_visible=MAX_FRAME_BYTES/(360*360*4);
+        let max_visible=MAX_FRAME_BYTES/(CARD_EDGE*CARD_EDGE*4);
         for layer in 0..5{
             for t in targets{
                 let Some(id)=t.sources[layer] else{continue;};
@@ -570,7 +774,7 @@ pub(super) fn sync(targets:&[Target],controller:HWND,enabled:bool,foreground:usi
                 let live=Arc::new(AtomicBool::new(true));
                 let (reply,receiver)=mpsc::sync_channel(1);
                 if state.worker.is_none(){state.worker=Worker::new(controller as usize).ok();}
-                let req=Request{source:id,stamp:stamp.clone(),live:live.clone(),reply,limit:360,wait:Duration::from_secs(2),queued:Instant::now(),timing:None};
+                let req=Request{source:id,stamp:stamp.clone(),live:live.clone(),reply,gpu_reply:None,stream:false,limit:CARD_EDGE,wait:Duration::from_secs(2),queued:Instant::now(),timing:None};
                 if state.worker.as_ref().is_some_and(|w|w.sender.try_send(req).is_ok()){
                     state.job=Some(Job{source:id,stamp,live,receiver});
                 }
@@ -606,13 +810,19 @@ pub(super) fn sync(targets:&[Target],controller:HWND,enabled:bool,foreground:usi
 // One on-demand frame from the existing worker. A click takes priority over
 // background Stage capture; cancellation releases its session before reuse.
 pub(super) struct TransitionCapture{
-    pub receiver:mpsc::Receiver<Result<Frame,String>>,
+    pub receiver:mpsc::Receiver<Result<MotionFrame,String>>,
     pub timing:CaptureTimingHandle,
     pub cached:bool,
     live:Arc<AtomicBool>,
 }
 impl Drop for TransitionCapture{fn drop(&mut self){self.live.store(false,Ordering::Relaxed);}}
 pub(super) fn transition_capture(source:WindowIdentity,controller:HWND)->Result<TransitionCapture,&'static str>{
+    request_capture(source,controller,false)
+}
+pub(super) fn live_capture(source:WindowIdentity,controller:HWND)->Result<TransitionCapture,&'static str>{
+    request_capture(source,controller,true)
+}
+fn request_capture(source:WindowIdentity,controller:HWND,stream:bool)->Result<TransitionCapture,&'static str>{
     let stamp=unsafe{stamp(source)}.ok_or("source-unavailable")?;
     CURRENT.with(|cell|{
         let mut state=cell.borrow_mut();
@@ -620,15 +830,13 @@ pub(super) fn transition_capture(source:WindowIdentity,controller:HWND)->Result<
         let live=Arc::new(AtomicBool::new(true));
         let (reply,receiver)=mpsc::sync_channel(1);
         let timing=Arc::new(Mutex::new(CaptureTiming::default()));
-        if let Some(frame)=state.sources.get(&source).filter(|s|!s.dirty&&s.stamp.as_ref()==Some(&stamp)
-            &&s.captured_at.is_some_and(|t|t.elapsed()<=Duration::from_millis(800))).and_then(|s|s.frame.clone()){
-            let _=reply.send(Ok(frame));
-            return Ok(TransitionCapture{receiver,timing,cached:true,live});
-        }
+        // Motion always captures a fresh full-size GPU texture; Stage's small
+        // CPU card is never promoted into an animation source.
         if let Some(job)=state.job.take(){job.live.store(false,Ordering::Relaxed);}
         if state.worker.is_none(){state.worker=Worker::new(controller as usize).ok();}
+        let (unused,_)=mpsc::sync_channel(1);
         state.worker.as_ref().ok_or("capture-worker-busy")?.sender.try_send(Request{
-            source,stamp,live:live.clone(),reply,limit:768,wait:Duration::from_millis(350),
+            source,stamp,live:live.clone(),reply:unused,gpu_reply:Some(reply),stream,limit:MOTION_EDGE,wait:Duration::from_millis(350),
             queued:Instant::now(),timing:Some(timing.clone())
         }).map_err(|_|"capture-worker-busy")?;
         state.transition_capture=Some(live.clone());
@@ -636,7 +844,7 @@ pub(super) fn transition_capture(source:WindowIdentity,controller:HWND)->Result<
     })
 }
 // Transition frames share the Stage cache even when Stage is hidden.
-// Only the newest frame stays at 768px; older minimized sources shrink to
+// Only the newest frame stays at motion resolution; older sources shrink to
 // 360px. Raster revisions can change without invalidating restore identity.
 pub(super) fn remember_transition(source:WindowIdentity,frame:Frame)->Option<u64>{
     CURRENT.with(|cell|{
@@ -655,6 +863,31 @@ pub(super) fn remember_transition(source:WindowIdentity,frame:Frame)->Option<u64
         state.sources.get(&source).filter(|e|e.transition_revision==Some(revision)&&e.frame.is_some()).map(|_|revision)
     })
 }
+pub(super) fn remember_motion(source:WindowIdentity,frame:MotionFrame)->Option<u64>{
+    let frame=match frame{MotionFrame::Gpu(frame)=>frame,MotionFrame::Cpu(frame)=>return remember_transition(source,frame)};
+    CURRENT.with(|cell|{
+        let mut state=cell.borrow_mut();
+        if !unsafe{retainable(source)}{return None;}
+        state.generation=state.generation.wrapping_add(1).max(1);let revision=state.generation;
+        let now=Instant::now();let entry=state.sources.entry(source).or_default();
+        entry.gpu_frame=Some(frame);entry.transition_revision=Some(revision);
+        entry.captured_at=Some(now);entry.last_used=Some(now);
+        state.evict(now);
+        state.sources.get(&source).filter(|s|s.gpu_frame.is_some()).map(|_|revision)
+    })
+}
+pub(super) fn recent_motion(source:WindowIdentity,revision:u64)->Result<MotionFrame,&'static str>{
+    let gpu=CURRENT.with(|cell|{
+        let mut state=cell.borrow_mut();
+        if !unsafe{retainable(source)}{return None;}
+        let entry=state.sources.get_mut(&source)?;
+        if entry.transition_revision!=Some(revision)||entry.captured_at.is_none_or(|t|t.elapsed()>MAX_AGE){return None;}
+        let frame=entry.gpu_frame.clone()?;
+        if unsafe{frame.gpu.device.GetDeviceRemovedReason().is_err()}{entry.gpu_frame=None;return None;}
+        entry.last_used=Some(Instant::now());Some(MotionFrame::Gpu(frame))
+    });
+    gpu.map_or_else(||recent_transition(source,revision).map(MotionFrame::Cpu),Ok)
+}
 pub(super) fn recent_transition(source:WindowIdentity,revision:u64)->Result<Frame,&'static str>{
     CURRENT.with(|cell|{
         let mut state=cell.borrow_mut();
@@ -662,26 +895,47 @@ pub(super) fn recent_transition(source:WindowIdentity,revision:u64)->Result<Fram
         let entry=state.sources.get_mut(&source).ok_or("restore-preview-evicted")?;
         if entry.transition_revision!=Some(revision){return Err("restore-preview-replaced");}
         if entry.captured_at.is_none_or(|t|t.elapsed()>MAX_AGE){return Err("restore-preview-expired");}
-        let frame=entry.frame.clone().ok_or("restore-preview-missing")?;
-        if entry.frame.as_mut().is_some_and(shrink_transition_frame){entry.revision^=1u64<<63;}
-        Ok(frame)
+        entry.last_used=Some(Instant::now());
+        entry.frame.clone().ok_or("restore-preview-missing")
     })
 }
-pub(super) fn complete(){
+pub(super) fn peek_frame(source:WindowIdentity)->Option<Frame>{
+    if !unsafe{retainable(source)}{return None;}
     CURRENT.with(|cell|{
         let mut state=cell.borrow_mut();
-        let Some(job)=state.job.take() else{return;};
+        let entry=state.sources.get_mut(&source)?;
+        let now=Instant::now();
+        if entry.captured_at.is_none_or(|t|now.saturating_duration_since(t)>MAX_AGE){return None;}
+        entry.last_used=Some(now);
+        entry.frame.clone()
+    })
+}
+pub(super) fn peek_gpu(source:WindowIdentity)->Option<GpuFrame>{
+    if !unsafe{retainable(source)}{return None;}
+    CURRENT.with(|cell|{
+        let mut state=cell.borrow_mut();let entry=state.sources.get_mut(&source)?;
+        if entry.captured_at.is_none_or(|t|t.elapsed()>MAX_AGE){return None;}
+        let frame=entry.gpu_frame.clone()?;
+        if unsafe{frame.gpu.device.GetDeviceRemovedReason().is_err()}{entry.gpu_frame=None;return None;}
+        entry.last_used=Some(Instant::now());Some(frame)
+    })
+}
+pub(super) fn complete()->bool{
+    CURRENT.with(|cell|{
+        let mut state=cell.borrow_mut();
+        let Some(job)=state.job.take() else{return false;};
         let result=job.receiver.try_recv();
-        if matches!(result,Err(mpsc::TryRecvError::Empty)){state.job=Some(job);return;}
-        if !job.live.load(Ordering::Relaxed)||unsafe{stamp(job.source)}.as_ref()!=Some(&job.stamp){return;}
+        if matches!(result,Err(mpsc::TryRecvError::Empty)){state.job=Some(job);return false;}
+        if !job.live.load(Ordering::Relaxed)||unsafe{stamp(job.source)}.as_ref()!=Some(&job.stamp){return true;}
         state.generation=state.generation.wrapping_add(1).max(1);
         let generation=state.generation;
-        let Some(entry)=state.sources.get_mut(&job.source)else{return;};
+        let Some(entry)=state.sources.get_mut(&job.source)else{return true;};
         match result{
             Ok(Ok(f))=>{entry.frame=Some(f);entry.captured_at=Some(Instant::now());entry.revision=generation;entry.transition_revision=None;entry.dirty=false;entry.retry=None;}
             _=>entry.retry=Some(Instant::now()+Duration::from_secs(30)),
         }
-    });
+        true
+    })
 }
 pub(super) fn masks(owner:usize)->[u8;8]{
     CURRENT.with(|c|{
@@ -724,6 +978,16 @@ pub(super) fn shutdown(){
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn motion_never_reuses_a_magnified_stage_card(){
+        let wide=Stamp{i:2110,j:980,title:String::new()};
+        assert!(!motion_size(360,167,&wide));
+        assert!(motion_size(1024,475,&wide));
+        let portrait=Stamp{i:1096,j:1936,title:String::new()};
+        assert!(motion_size(568,1024,&portrait));
+        let small=Stamp{i:336,j:222,title:String::new()};
+        assert!(motion_size(320,206,&small));
+    }
     #[test]
     fn minimize_has_no_capture_request_and_restore_keeps_last_frame(){
         assert!(budget(3856,2176),"UHD includes invisible maximized window borders");

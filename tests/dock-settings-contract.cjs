@@ -331,7 +331,7 @@ test('unified Spotlight preferences and library actions are independent of Dock 
   $('spotlightSpacing').listeners.change();
   assert.deepEqual(JSON.parse(JSON.stringify(messages.pop())),{
     t:'spotlightPreferences',value:{enabled:true,dockFullscreen:false,dockFollowHotkey:false,hotkeyFullscreen:false,theme:'dark',
-      iconSize:72,spacing:26,glassStrength:42,glassBlur:54,showNames:false,favoritesFirst:true}
+      iconSize:72,spacing:26,glassStrength:42,glassBlur:54,showNames:false,favoritesFirst:true,edgeWave:false}
   });
   $('spotlightHotkeyMode').value='full';
   $('spotlightHotkeyMode').listeners.change();
@@ -344,6 +344,9 @@ test('unified Spotlight preferences and library actions are independent of Dock 
   assert.equal(linked.value.dockFollowHotkey,true);
   assert.equal(linked.value.hotkeyFullscreen,true);
   assert.equal(linked.value.glassBlur,54);
+  $('spotlightEdgeWave').checked=true;
+  $('spotlightEdgeWave').listeners.change();
+  assert.equal(messages.pop().value.edgeWave,true);
   for(const [id,action] of [['spotlightHidden','hidden'],['spotlightRefresh','refresh'],['spotlightReset','reset']]){
     $(id).listeners.click();
     assert.deepEqual(JSON.parse(JSON.stringify(messages.pop())),{t:'spotlightLibraryAction',action});
@@ -373,5 +376,16 @@ test('global motion controls round-trip independently of Dock and Spotlight',()=
   assert.equal($('motionWindowEffect').value,'scale');
   $('motionReset').listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(messages.pop())),{t:'motionPreferences',value:{animationsEnabled:true,animationSpeed:0.70,respectSystemReducedMotion:true,windowEffect:'windows'}});
+});
+test('follow-display acknowledgement preserves mode and independent Stage placement',()=>{
+  const screens=[{id:'main',name:'Main',w:2560,h:1080,dpi:96,primary:true},{id:'portrait',name:'Portrait',w:1080,h:1920,dpi:144,primary:false}];
+  context.syncDockSettings({dockDisplays:screens,dock:{enabled:true,stageEnabled:true,dockDisplay:{mode:'primary',selected:'main'},stageDisplay:{mode:'primary'}}});
+  $('dockDisplayMode').listeners.change({target:{value:'follow'}});
+  const edit=messages.pop();assert.equal(edit.dockDisplay.mode,'follow');assert.equal(Object.keys(edit).sort().join(','),'dockDisplay,t');
+  assert.equal($('stageDisplayMode').value,'primary');
+  context.syncDockSettings({dock:{dockDisplay:{mode:'follow',selected:'portrait'}}});
+  assert.equal($('dockDisplayMode').value,'follow');assert.equal($('stageDisplayMode').value,'primary');
+  assert.match($('dockDisplayPreview').innerHTML,/<small>Stage Manager<\/small>.+<small>Dock<\/small>/);
+  assert.equal(messages.length,0);
 });
 console.log('TOTAL: '+count+' PASS / 0 FAIL');

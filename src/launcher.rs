@@ -16,6 +16,11 @@ pub(crate) mod start;
 mod catalog;
 mod fullscreen;
 pub(crate) mod library;
+mod calculator;
+mod index;
+mod settings_pages;
+mod app_menu;
+mod wave;
 
 /// Start and Spotlight share this UI thread. Carry the actual input method
 /// across the focus handoff, rather than reusing a layout left on our thread
@@ -71,6 +76,11 @@ pub fn configure(appearance: Appearance) {
         Some(s.hwnd)
     });
     if let Some(hwnd)=hwnd{unsafe{InvalidateRect(hwnd,std::ptr::null(),0);}}
+}
+pub(crate) fn corners_changed(){
+    let hwnd=STATE.with(|s|s.borrow().as_ref().map(|s|s.hwnd));
+    if let Some(hwnd)=hwnd{unsafe{InvalidateRect(hwnd,std::ptr::null(),0);}}
+    start::corners_changed();
 }
 
 const CLASS: &str = "TuanpcDeskLauncherGlass";
@@ -136,6 +146,7 @@ struct State {
     icon_results: std::sync::mpsc::Receiver<IconResult>,
     pending_icons: usize,
     apps_rx:Option<std::sync::mpsc::Receiver<Vec<Entry>>>,
+    index_query: String, index_rows:Vec<Entry>, index_rx:Option<std::sync::mpsc::Receiver<Vec<Entry>>>, index_due:Option<std::time::Instant>,
     history: History, launching: bool, dock_start:bool, dock_anchor:Option<DockAnchor>,
     point: POINT, prior: HWND, icon_rev: u64,
 }
@@ -167,7 +178,7 @@ pub fn cached_application_name(path:&Path)->Option<String>{catalog::label(path)}
 pub fn shell_catalog_changed(){catalog::invalidate();}
 fn app_entry(e:&Entry)->bool{matches!(e.kind,"Application"|"Pinned")}
 fn sync_pin_entries(all:&mut Vec<Entry>){
-    all.retain(|entry|entry.kind!="Pinned");
+    all.retain(|entry|entry.kind!="Pinned"&&entry.kind!=calculator::KIND&&!index::is_indexed(entry));
     let mut identities=all.iter().map(|e|catalog::identity(&e.path)).collect::<std::collections::HashSet<_>>();
     DOCK_PINS.with(|prefs|for value in prefs.borrow().iter(){
         if value=="deskland:settings"{continue;}
@@ -269,7 +280,7 @@ fn filter(all: &[Entry], query: &str, history: &History) -> Vec<usize> {
         return history.paths.iter().filter_map(|path| indexed.get(&path.to_string_lossy().to_lowercase()).copied()).collect();
     }
     let mut found: Vec<(u8, usize)> = all.iter().enumerate().filter_map(|(i, e)| {
-        let rank = catalog::search_rank(&e.name,&q)?;
+        let rank = catalog::search_rank(&e.name,&q).or_else(||settings_pages::rank(e,&q)).or_else(||index::is_indexed(e).then_some(3))?;
         Some((rank, i))
     }).collect();
     found.sort_by_key(|&(rank, i)| (rank, all[i].kind != "Application"));
@@ -291,30 +302,62 @@ fn start_rows(all:&[Entry],history:&History)->Vec<usize>{
 }
 fn refresh() {refresh_results(false);}
 fn refresh_results(keep_selection:bool) {
-    let hwnd = STATE.with(|c| {
+    let pending = STATE.with(|c| {
         let mut guard = c.borrow_mut(); let s = guard.as_mut()?;
-        let keep=keep_selection.then(||s.matches.get(s.selected).copied()).flatten();
+        let keep=keep_selection.then(||s.matches.get(s.selected).and_then(|&i|s.all.get(i)).map(|e|catalog::identity(&e.path))).flatten();
+        // Rebuild only the ephemeral tail. Keep selection by canonical target
+        // when indexed files arrive ahead of an existing settings result.
+        while s.all.last().is_some_and(|e|e.kind==calculator::KIND||index::is_indexed(e)||settings_pages::is_entry(e)){s.all.pop();}
+        let query=s.query.trim().to_lowercase();
+        if s.index_query!=query{
+            s.index_query=query;
+            s.index_rows.clear();
+            s.index_rx=None;
+            s.index_due=(!s.dock_start&&index::eligible(&s.index_query)).then(||
+                std::time::Instant::now()+std::time::Duration::from_millis(150));
+        }
+        if !s.dock_start&&!s.index_rows.is_empty(){
+            let mut seen:std::collections::HashSet<_>=s.all.iter()
+                .map(|e|e.path.to_string_lossy().to_lowercase()).collect();
+            s.all.extend(s.index_rows.iter().filter(|e|seen.insert(e.path.to_string_lossy().to_lowercase())).cloned());
+        }
+        if !s.dock_start&&!s.query.trim().is_empty(){settings_pages::extend(&mut s.all);}
         s.matches = if s.dock_start&&s.query.trim().is_empty(){start_rows(&s.all,&s.history)}
             else{filter(&s.all,&s.query,&s.history)};
-        s.selected=keep.and_then(|idx|s.matches.iter().position(|&i|i==idx)).unwrap_or(0);
-        s.first=s.first.min(s.selected).max((s.selected+1).saturating_sub(PAGE));if !keep_selection{s.error.clear();} Some(s.hwnd)
+        if !s.dock_start{
+            if let Some(result)=calculator::entry(&s.query){
+                s.matches.insert(0,s.all.len());s.matches.truncate(100);s.all.push(result);
+            }
+        }
+        s.selected=keep.and_then(|key|s.matches.iter().position(|&i|catalog::identity(&s.all[i].path)==key)).unwrap_or(0);
+        s.first=s.first.min(s.selected).max((s.selected+1).saturating_sub(PAGE));if !keep_selection{s.error.clear();}
+        Some((s.hwnd,s.index_due.is_some()||s.index_rx.is_some()))
     });
-    if let Some(hwnd) = hwnd { unsafe { InvalidateRect(hwnd, std::ptr::null(), 0); } }
+    if let Some((hwnd,index_pending)) = pending { unsafe {
+        if index_pending{SetTimer(hwnd,7,60,None);}
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    } }
 }
 
 fn remember_entry(path: &Path) {
+    if settings_pages::allowed(path){return;}
     STATE.with(|c| { if let Some(s) = c.borrow_mut().as_mut() {
         if s.history.remember(path) { save_history(&s.history); }
     } });
 }
 
 fn dismiss(hwnd: HWND) {
+    wave::close(hwnd);
     let searched = STATE.with(|c| {
         let g = c.borrow(); let s = g.as_ref()?;
         if s.launching || s.query.trim().is_empty() { return None; }
-        s.matches.get(s.selected).and_then(|&i| s.all.get(i)).map(|e| e.path.clone())
+        s.matches.get(s.selected).and_then(|&i| s.all.get(i)).filter(|e|e.kind!=calculator::KIND).map(|e| e.path.clone())
     });
     if let Some(path) = searched { remember_entry(&path); }
+    STATE.with(|c|if let Some(s)=c.borrow_mut().as_mut(){
+        s.index_due=None;s.index_rx=None;s.index_rows.clear();s.index_query.clear();
+        while s.all.last().is_some_and(|e|e.kind==calculator::KIND||index::is_indexed(e)||settings_pages::is_entry(e)){s.all.pop();}
+    });
     stop_compact_motion(hwnd);
     unsafe { KillTimer(hwnd,7); ShowWindow(hwnd, SW_HIDE); }
 }
@@ -349,6 +392,7 @@ fn start_compact_motion(hwnd:HWND,open:bool)->bool{
     let t=if open&&unsafe{IsWindowVisible(hwnd)}==0{t.prepared()}else{t};
     if unsafe{SetTimer(hwnd,COMPACT_TWEEN,15,None)}==0{return false;}
     COMPACT_MOTION.set(Some(t));
+    if open{wave::resume(hwnd);}else{wave::close(hwnd);}
     true
 }
 fn close_compact(hwnd:HWND,toggle:bool){
@@ -412,6 +456,16 @@ fn launch_selected() {
         Some((s.hwnd, s.all.get(idx)?.clone()))
     });
     let Some((hwnd, entry)) = target else { return; };
+    if entry.kind==calculator::KIND{
+        unsafe{
+            if calculator::copy(hwnd,&entry){dismiss_compact_with_focus(hwnd);}
+            else{
+                STATE.with(|c|if let Some(s)=c.borrow_mut().as_mut(){s.error=calculator::copy_error().into();});
+                InvalidateRect(hwnd,std::ptr::null(),0);
+            }
+        }
+        return;
+    }
     STATE.with(|c| if let Some(s) = c.borrow_mut().as_mut() { s.launching = true; });
     stop_compact_motion(hwnd);
     unsafe {
@@ -420,7 +474,9 @@ fn launch_selected() {
         let result = execute(hwnd, &entry.path);
         STATE.with(|c| if let Some(s) = c.borrow_mut().as_mut() { s.launching = false; });
         if result <= 32 {
-            crate::log!("Launcher: không mở được {} (ShellExecute {})", entry.path.display(), result);
+            if !index::is_indexed(&entry){
+                crate::log!("Launcher: không mở được {} (ShellExecute {})", entry.path.display(), result);
+            }
             STATE.with(|c| { if let Some(s) = c.borrow_mut().as_mut() { s.error = format!("Could not open {} (Windows error {result})", entry.name); } });
             ShowWindow(hwnd, SW_SHOW); InvalidateRect(hwnd, std::ptr::null(), 0);
         } else {
@@ -431,6 +487,7 @@ fn launch_selected() {
 
 #[cfg(not(test))]
 unsafe fn execute(hwnd: HWND, path: &Path) -> isize {
+    if path==Path::new(settings_pages::OWN){crate::PENDING_CMD.with(|c|c.set(crate::CMD_SETTINGS));return 33;}
     if let Some(value)=path.to_str().filter(|v|crate::dock::command_pin::decode(v).is_some()){
         return crate::dock::command_pin::open(value);
     }
@@ -440,15 +497,17 @@ unsafe fn execute(hwnd: HWND, path: &Path) -> isize {
 // One bounded icon queue and cache. Popups own only their reply endpoints.
 type IconKey = (PathBuf, i32);
 type IconResult = (IconKey, Option<Arc<IconPixels>>);
-type IconJob = (IconKey, std::sync::mpsc::Sender<IconResult>);
+type IconJob = (IconKey, Option<std::sync::mpsc::Sender<IconResult>>);
 type RasterRows=std::collections::VecDeque<(IconKey,Option<Arc<IconPixels>>,u64,std::time::Instant,Option<String>)>;
 static RASTERS:LazyLock<Mutex<RasterRows>>=LazyLock::new(||Mutex::new(RasterRows::new()));
 const RASTER_BUDGET:usize=8*1024*1024;
 static PREFETCH_SIZE:std::sync::atomic::AtomicI32=std::sync::atomic::AtomicI32::new(0);
+static PREFETCH_COMPACT:std::sync::atomic::AtomicI32=std::sync::atomic::AtomicI32::new(36);
 pub(crate) fn prewarm_spotlight(icon_size:i32){
     use std::sync::atomic::Ordering::Relaxed;
     if cfg!(test){return;}
     let dpi=unsafe{windows_sys::Win32::UI::HiDpi::GetDpiForSystem()}.clamp(72,288);
+    PREFETCH_COMPACT.store((36*dpi as i32+48)/96,Relaxed);
     PREFETCH_SIZE.store(((icon_size*dpi as i32+48)/96).clamp(8,192),Relaxed);
     // A Spotlight or Start open during boot may already have populated the
     // catalog. Consume an immediately available result; otherwise the shared
@@ -461,12 +520,15 @@ fn prefetch_catalog(rows:&[Entry]){
     use std::sync::atomic::Ordering::Relaxed;
     let size=PREFETCH_SIZE.swap(0,Relaxed);
     if size==0{return;}
-    let (requests,_rx)=icon_worker();
+    let Some(work)=icon_queue()else{return;};
     let mut apps=rows.iter().filter(|app|app_entry(app)).collect::<Vec<_>>();
     apps.sort_by_cached_key(|app|app.name.to_lowercase());
-    for app in apps.into_iter().take(24) {
-        let key=(app.path.clone(),size);
-        if warm_raster(&key).is_none()&&requests.send(key).is_err(){break;}
+    let compact=PREFETCH_COMPACT.load(Relaxed);
+    for app in apps.into_iter().take(32) {
+        for edge in [size,compact] {
+            let key=(app.path.clone(),edge);
+            if warm_raster(&key).is_none()&&work.enqueue(key,None).is_err(){return;}
+        }
     }
 }
 fn lookup_raster(key:&IconKey,allow_stale:bool)->Option<(Option<Arc<IconPixels>>,bool)>{
@@ -499,40 +561,72 @@ fn retain_raster(key:IconKey,icon:Option<Arc<IconPixels>>,revision:u64){
     }
 }
 struct IconRequests(std::sync::mpsc::Sender<IconResult>);
+#[derive(Default)]
+struct IconWork {
+    jobs:Mutex<(std::collections::VecDeque<IconJob>,std::collections::VecDeque<IconKey>)>,
+    ready:std::sync::Condvar,
+}
+impl IconWork {
+    fn enqueue(&self,key:IconKey,reply:Option<std::sync::mpsc::Sender<IconResult>>)->Result<(),()>{
+        let mut jobs=self.jobs.lock().map_err(|_|())?;
+        if let Some(reply)=reply {
+            if jobs.0.len()>=64{return Err(());}
+            jobs.0.push_back((key,Some(reply)));
+        }else{
+            if jobs.1.len()>=64{return Err(());}
+            if !jobs.1.contains(&key){jobs.1.push_back(key);}
+        }
+        self.ready.notify_one();
+        Ok(())
+    }
+    fn next(&self)->Option<IconJob>{
+        let mut jobs=self.jobs.lock().ok()?;
+        loop{
+            if let Some(job)=jobs.0.pop_front(){return Some(job);}
+            if let Some(key)=jobs.1.pop_front(){return Some((key,None));}
+            jobs=self.ready.wait(jobs).ok()?;
+        }
+    }
+}
+fn icon_queue()->Option<&'static Arc<IconWork>>{
+    static WORK:std::sync::OnceLock<Option<Arc<IconWork>>>=std::sync::OnceLock::new();
+    WORK.get_or_init(||{
+        let work=Arc::new(IconWork::default());
+        let worker=work.clone();
+        std::thread::Builder::new().name("tlauncher-shell-icons".into()).spawn(move||unsafe{
+            use windows::Win32::System::Com::*;
+            let com=CoInitializeEx(None,COINIT_APARTMENTTHREADED);
+            while let Some((key,reply))=worker.next(){
+                let revision=crate::app_icons::revision();
+                let visible=reply.is_some();
+                let icon=warm_raster(&key).unwrap_or_else(||{
+                    let loaded=extract_icon(&key.0,key.1.clamp(8,192),visible);
+                    // A speculative miss cannot suppress a real request later.
+                    if visible||loaded.is_some(){retain_raster(key.clone(),loaded.clone(),revision);}
+                    loaded
+                });
+                if let Some(reply)=reply{let _=reply.send((key,icon));}
+            }
+            if com.is_ok(){CoUninitialize();}
+        }).ok()?;
+        Some(work)
+    }).as_ref()
+}
 impl IconRequests {
     fn send(&self, key: IconKey) -> Result<(), ()> {
-        use std::sync::{OnceLock, mpsc};
-        static WORK: OnceLock<Option<mpsc::SyncSender<IconJob>>> = OnceLock::new();
-        let work = WORK.get_or_init(|| {
-            let (tx, rx) = mpsc::sync_channel::<IconJob>(64);
-            std::thread::Builder::new().name("tlauncher-shell-icons".into()).spawn(move || unsafe {
-                use windows::Win32::System::Com::*;
-                let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                while let Ok((key, reply)) = rx.recv() {
-                    let revision=crate::app_icons::revision();
-                    let icon=warm_raster(&key).unwrap_or_else(||{
-                        let loaded=extract_icon(&key.0,key.1.clamp(8,192));
-                        retain_raster(key.clone(),loaded.clone(),revision);
-                        loaded
-                    });
-                    let _ = reply.send((key, icon));
-                }
-                if com.is_ok() { CoUninitialize(); }
-            }).ok()?;
-            Some(tx)
-        });
-        work.as_ref().ok_or(())?.try_send((key, self.0.clone())).map_err(|_| ())
+        icon_queue().ok_or(())?.enqueue(key,Some(self.0.clone()))
     }
 }
 fn icon_worker() -> (IconRequests, std::sync::mpsc::Receiver<IconResult>) {
     let (tx, rx) = std::sync::mpsc::channel();
     (IconRequests(tx), rx)
 }
-unsafe fn extract_icon(path: &Path, size: i32) -> Option<Arc<IconPixels>> {
+unsafe fn extract_icon(path: &Path, size: i32, allow_extract:bool) -> Option<Arc<IconPixels>> {
     let command=path.to_str().and_then(crate::dock::command_pin::decode);
     let id=catalog::identity(path);
     let source=command.as_ref().map_or(path,|c|Path::new(&c.exe));
-    let icon=crate::app_icons::shared_source(path,source,Path::new(&id),crate::app_icons::source_tier((size*3+1)/2))?;
+    let load=if allow_extract{crate::app_icons::shared_source}else{crate::app_icons::cached_source};
+    let icon=load(path,source,Path::new(&id),crate::app_icons::source_tier((size*3+1)/2))?;
     // Do not manufacture detail by enlarging small shell icons. Keep their
     // native raster centred in a larger tile when no large source exists.
     let scale = (size as f32 / icon.width.max(icon.height) as f32).min(1.0);
@@ -548,7 +642,17 @@ unsafe fn extract_icon(path: &Path, size: i32) -> Option<Arc<IconPixels>> {
 /// Preserve the shell bitmap dimensions. IconPixels are premultiplied BGRA
 /// (the order used by both Win32 renderers); resize only at the destination.
 pub(crate) unsafe fn shell_icon(path: &Path, source_size: i32) -> Option<IconPixels> {
-    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, IShellItemImageFactory, SIIGBF_ICONONLY, SIIGBF_BIGGERSIZEOK};
+    shell_image(path,source_size,true)
+}
+
+/// The File Shelf uses the same Shell bitmap/alpha conversion as app icons,
+/// but permits the Shell thumbnail when one is available. Call off the UI thread.
+pub(crate) unsafe fn shell_thumbnail(path:&Path,source_size:i32)->Option<IconPixels>{
+    shell_image(path,source_size,false)
+}
+
+unsafe fn shell_image(path:&Path,source_size:i32,icon_only:bool)->Option<IconPixels>{
+    use windows::Win32::UI::Shell::{SHCreateItemFromParsingName, IShellItemImageFactory, SIIGBF_ICONONLY, SIIGBF_BIGGERSIZEOK,SIIGBF_THUMBNAILONLY};
     let name = path.to_string_lossy();
     let factory_for = |name: &str| {
         let path = wide(name);
@@ -557,7 +661,14 @@ pub(crate) unsafe fn shell_icon(path: &Path, source_size: i32) -> Option<IconPix
     let factory = factory_for(&name).or_else(|error| {
         if let Some(alternate)=apps_folder_parsing_name(&name){factory_for(&alternate)}else{Err(error)}
     }).ok()?;
-    let bitmap = factory.GetImage(windows::Win32::Foundation::SIZE { cx: source_size, cy: source_size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+    let size=windows::Win32::Foundation::SIZE { cx: source_size, cy: source_size };
+    let bitmap=if icon_only{factory.GetImage(size,SIIGBF_ICONONLY|SIIGBF_BIGGERSIZEOK)}else{
+        // At small tile sizes the Shell may choose a generic icon even for an
+        // image. Explicitly prefer its thumbnail provider, then use the file's
+        // normal icon when Windows cannot supply a thumbnail.
+        factory.GetImage(size,SIIGBF_THUMBNAILONLY|SIIGBF_BIGGERSIZEOK)
+            .or_else(|_|factory.GetImage(size,SIIGBF_ICONONLY|SIIGBF_BIGGERSIZEOK))
+    }.ok()?;
     let bitmap = bitmap.0;
     let mut object: BITMAP = std::mem::zeroed();
     if GetObjectW(bitmap, std::mem::size_of::<BITMAP>() as i32, &mut object as *mut _ as *mut _) == 0 { DeleteObject(bitmap); return None; }
@@ -735,6 +846,7 @@ unsafe fn paint(hwnd: HWND) {
     let high=fullscreen::high_contrast();
     let mut ps: PAINTSTRUCT = std::mem::zeroed(); let target = BeginPaint(hwnd, &mut ps);
     if let Some((w, h, scale, glass, query, rows, selected, count, error, select_all,dock_start)) = model {
+        let corner_radius=crate::dock::corners::radius(20.0*scale);
         let px = |v: i32| (v as f32 * scale).round() as i32;
         let pad = px(12); let ww = w+2*pad; let hh = h+2*pad;
         let mut info: BITMAPINFO = std::mem::zeroed(); info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -758,7 +870,7 @@ unsafe fn paint(hwnd: HWND) {
         if let Some(mut overlay) = tiny_skia::Pixmap::new(w as u32, h as u32) {
             let mut color = tiny_skia::Paint::default(); color.anti_alias = true;
             color.set_color_rgba8(255,255,255,if dark {65} else {155});
-            overlay.stroke_path(&round_path(0.75,0.75,w as f32-1.5,h as f32-1.5,20.0*scale), &color, &tiny_skia::Stroke {width:scale.max(1.0),..Default::default()}, tiny_skia::Transform::identity(), None);
+            overlay.stroke_path(&round_path(0.75,0.75,w as f32-1.5,h as f32-1.5,corner_radius), &color, &tiny_skia::Stroke {width:scale.max(1.0),..Default::default()}, tiny_skia::Transform::identity(), None);
             if !rows.is_empty() {
                 color.set_color_rgba8(if dark {255} else {30}, if dark {255} else {45}, if dark {255} else {60}, if dark {28} else {24});
                 overlay.fill_path(&round_path(px(9) as f32,px(TOP+selected as i32*ROW) as f32,(w-px(18)) as f32,px(ROW-3) as f32,9.0*scale), &color, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
@@ -805,10 +917,11 @@ unsafe fn paint(hwnd: HWND) {
         let mut icons = Vec::new();
         for (i,entry) in rows.iter().enumerate() {
             let y=px(TOP+i as i32*ROW);
-            if let Some(icon) = icon_for(hwnd,&entry.path,px(36)) { icons.push((icon,px(18),y+px(7))); }
-            else { label(dc,if entry.kind=="Application"{"▣"}else{"▤"},RECT{left:px(23),top:y,right:px(52),bottom:y+px(50)},search,secondary); }
+            if let Some(icon) = (entry.kind!=calculator::KIND&&!settings_pages::is_entry(entry)).then(||icon_for(hwnd,&entry.path,px(36))).flatten() { icons.push((icon,px(18),y+px(7))); }
+            else { label(dc,match entry.kind{"Application"=>"▣",calculator::KIND=>"=",settings_pages::KIND=>"⚙",_=>"▤"},RECT{left:px(23),top:y,right:px(52),bottom:y+px(50)},search,secondary); }
             label(dc,&entry.name,RECT {left:px(66),top:y+px(3),right:w-px(77),bottom:y+px(27)},body,primary);
-            label(dc,&format!("{}{} · {}",if dock_start&&pinned(&entry.path){"Đã ghim · "}else{""},entry.kind,entry.detail),RECT {left:px(66),top:y+px(27),right:w-px(24),bottom:y+px(46)},small,secondary);
+            let detail=if entry.kind==calculator::KIND{calculator::hint().into()}else if settings_pages::is_entry(entry){entry.detail.clone()}else{format!("{}{} · {}",if dock_start&&pinned(&entry.path){"Đã ghim · "}else{""},entry.kind,entry.detail)};
+            label(dc,&detail,RECT {left:px(66),top:y+px(27),right:w-px(24),bottom:y+px(46)},small,secondary);
             if i==selected { label(dc,"↵",RECT {left:w-px(49),top:y+px(3),right:w-px(22),bottom:y+px(28)},body,secondary); }
         }
         if rows.is_empty(){label(dc,if query.trim().is_empty(){"Type to find apps and files. Recent items will appear here."}else{"No results"},RECT{left:px(28),top:px(105),right:w-px(24),bottom:px(147)},body,secondary);}
@@ -817,7 +930,7 @@ unsafe fn paint(hwnd: HWND) {
         GdiFlush();
         for (icon,x,y) in icons { blend_pixels(pixels,ww,pad+x,pad+y,&icon.pixels,icon.width,icon.height,false); }
         for y in 0..hh { for x in 0..ww {
-            let (coverage,distance)=panel_coverage((x-pad) as f32+0.5,(y-pad) as f32+0.5,w as f32,h as f32,20.0*scale);
+            let (coverage,distance)=panel_coverage((x-pad) as f32+0.5,(y-pad) as f32+0.5,w as f32,h as f32,corner_radius);
             let i=((y*ww+x)*4) as usize;
             let shadow=(-distance.max(0.0)/(3.5*scale)).exp()*0.22;
             for c in 0..3 { pixels[i+c]=(pixels[i+c] as f32*coverage) as u8; }
@@ -835,7 +948,6 @@ unsafe fn paint(hwnd: HWND) {
 unsafe fn result_menu(hwnd:HWND,mouse:Option<(i32,i32)>){
     let target=STATE.with(|c|{
         let mut g=c.borrow_mut();let s=g.as_mut()?;
-        if !s.dock_start{return None;}
         if let Some((_,y))=mouse{
             let logical=(y as f32/s.scale).floor() as i32-12;
             let row=logical.checked_sub(TOP).filter(|v|*v>=0)?/ROW;
@@ -852,6 +964,7 @@ unsafe fn result_menu(hwnd:HWND,mouse:Option<(i32,i32)>){
     let label=if matches!(&edit,crate::dock::Edit::Unpin(_)){"Bỏ ghim khỏi Dock"}else{"Ghim vào Dock"};
     AppendMenuW(menu,MF_STRING,1,wide("Mở ứng dụng").as_ptr());
     AppendMenuW(menu,MF_STRING,2,wide(label).as_ptr());
+    if app_menu::available(&entry){AppendMenuW(menu,MF_STRING,3,wide(localized("Lệnh ứng dụng Windows…","Windows app commands…","Windows 应用命令…")).as_ptr());}
     let (x,y)=mouse.unwrap_or(((80.0*scale) as i32,((TOP+(row as i32+1)*ROW+12) as f32*scale) as i32));
     let mut point=POINT{x,y};ClientToScreen(hwnd,&mut point);
     IN_ACTION_MENU.with(|flag|flag.set(true));
@@ -861,6 +974,7 @@ unsafe fn result_menu(hwnd:HWND,mouse:Option<(i32,i32)>){
     match cmd{
         1=>{PostMessageW(hwnd,OPEN_SELECTED,0,0);},
         2=>{PIN_EDIT.with(|pending|pending.replace(Some(edit)));},
+        3=>{IN_ACTION_MENU.with(|flag|flag.set(true));app_menu::show(hwnd,point,&entry);IN_ACTION_MENU.with(|flag|flag.set(false));},
         _=>{}
     }
 }
@@ -898,7 +1012,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         Err(std::sync::mpsc::TryRecvError::Empty)=>{}
                     }
                 }
-                (changed,s.pending_icons>0||s.apps_rx.is_some(),apps_changed)
+                if s.index_due.is_some_and(|deadline|std::time::Instant::now()>=deadline){
+                    s.index_rx=fullscreen::search_index_async(s.index_query.clone());
+                    if s.index_rx.is_some(){s.index_due=None;}
+                }
+                if let Some(rx)=&s.index_rx{
+                    match rx.try_recv(){
+                        Ok(rows)=>{s.index_rows=rows;s.index_rx=None;apps_changed=true;}
+                        Err(std::sync::mpsc::TryRecvError::Disconnected)=>s.index_rx=None,
+                        Err(std::sync::mpsc::TryRecvError::Empty)=>{}
+                    }
+                }
+                (changed,s.pending_icons>0||s.apps_rx.is_some()||s.index_rx.is_some()||s.index_due.is_some(),apps_changed)
             });
             if apps_changed{refresh_results(true);}
             if changed { InvalidateRect(hwnd,std::ptr::null(),0); }
@@ -980,8 +1105,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 }
 
 pub(crate) fn spotlight_locale(value:&str){fullscreen::locale(value);}
+pub(crate) fn localized<'a>(vi:&'a str,en:&'a str,zh:&'a str)->&'a str{fullscreen::words(vi,en,zh)}
 
 pub fn configure_spotlight(options: library::Preferences) {
+    wave::configure(options.edge_wave&&options.enabled&&options.animations);
     fullscreen::configure(options);
     if !fullscreen::enabled() { close_spotlight(); }
     if !fullscreen::motion_allowed(){
@@ -994,12 +1121,16 @@ pub fn configure_spotlight(options: library::Preferences) {
 }
 pub fn initialize_spotlight(value: library::Library) { fullscreen::initialize(value); }
 pub fn close_spotlight(){
+    wave::stop();
     fullscreen::dismiss(false);
     fullscreen::reset_graphics_factories();
     if let Some((hwnd,_,_,_))=handles(){
         unsafe{if IsWindowVisible(hwnd)!=0{dismiss(hwnd);}}
     }
 }
+pub(crate) fn spotlight_frame_clock()->HANDLE{wave::frame_clock()}
+pub(crate) fn spotlight_frame_wake(){wave::frame_wake();}
+pub(crate) fn spotlight_frame_failed(){wave::stop();}
 fn compact_handoff()->Option<(POINT,String,HWND)> {
     let (hwnd,_,_,_)=handles()?;
     if unsafe{IsWindowVisible(hwnd)}==0{return None;}
@@ -1059,17 +1190,18 @@ impl DockAnchor {
         self.side==other.side&&self.point.x==other.point.x&&self.point.y==other.point.y
     }
     pub(crate) fn encode(self)->(WPARAM,LPARAM){
-        let side=match self.side{crate::dock::DockSide::Bottom=>0,crate::dock::DockSide::Left=>1,crate::dock::DockSide::Right=>2};
+        let side=match self.side{crate::dock::DockSide::Bottom=>0,crate::dock::DockSide::Top=>3,crate::dock::DockSide::Left=>1,crate::dock::DockSide::Right=>2};
         (((self.point.x as u32 as u64)|((side as u64)<<32)) as WPARAM,self.point.y as LPARAM)
     }
     pub(crate) fn decode(w:WPARAM,l:LPARAM)->Self{
-        let side=match (w as u64)>>32{1=>crate::dock::DockSide::Left,2=>crate::dock::DockSide::Right,_=>Default::default()};
+        let side=match (w as u64)>>32{1=>crate::dock::DockSide::Left,2=>crate::dock::DockSide::Right,3=>crate::dock::DockSide::Top,_=>Default::default()};
         Self{point:POINT{x:w as i32,y:l as i32},side}
     }
     fn position(self,work:RECT,w:i32,h:i32,pad:i32)->(i32,i32){
         use crate::dock::DockSide;
         let (x,y)=match self.side{
             DockSide::Bottom=>(self.point.x,self.point.y-h-pad),
+            DockSide::Top=>(self.point.x,self.point.y+pad),
             DockSide::Left=>(self.point.x+pad,self.point.y-h/2),
             DockSide::Right=>(self.point.x-w-pad,self.point.y-h/2),
         };
@@ -1101,7 +1233,7 @@ fn toggle_at(at:Option<POINT>, query:Option<String>, prior:Option<HWND>) {
             fullscreen::merge_manual(&mut all);
             sync_pin_entries(&mut all);
             let (icon_requests,icon_results)=icon_worker();
-            STATE.with(|c| *c.borrow_mut() = Some(State { hwnd, all, matches: Vec::new(), query: String::new(), selected: 0, first: 0, scale: 1.0, width: 660, height: 444, glass: Vec::new(), backdrop: Vec::new(), error: String::new(), select_all: false, icons:std::collections::HashMap::new(),icon_requests,icon_results,pending_icons:0,apps_rx:None,history:load_history(),launching:false,dock_start:false,dock_anchor:None,point:POINT{x:0,y:0},prior:std::ptr::null_mut(),icon_rev:crate::app_icons::revision() }));
+            STATE.with(|c| *c.borrow_mut() = Some(State { hwnd, all, matches: Vec::new(), query: String::new(), selected: 0, first: 0, scale: 1.0, width: 660, height: 444, glass: Vec::new(), backdrop: Vec::new(), error: String::new(), select_all: false, icons:std::collections::HashMap::new(),icon_requests,icon_results,pending_icons:0,apps_rx:None,index_query:String::new(),index_rows:Vec::new(),index_rx:None,index_due:None,history:load_history(),launching:false,dock_start:false,dock_anchor:None,point:POINT{x:0,y:0},prior:std::ptr::null_mut(),icon_rev:crate::app_icons::revision() }));
         }
         let Some((hwnd, _, _, _)) = handles() else { return; };
         let mouse=at.unwrap_or_else(||{let mut p=POINT{x:0,y:0};GetCursorPos(&mut p);p});
@@ -1130,6 +1262,7 @@ fn toggle_at(at:Option<POINT>, query:Option<String>, prior:Option<HWND>) {
         paint(hwnd);
         SetTimer(hwnd,7,60,None);
         let input=InputHandoff::capture();
+        wave::open(hwnd,mouse,POINT{x:x+width/2,y:y+(42.0*scale) as i32});
         ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); SetFocus(hwnd);
         if let Some(t)=COMPACT_MOTION.get(){COMPACT_MOTION.set(Some(t.restart_clock()));}
         input.finish(hwnd,"Spotlight");
@@ -1164,7 +1297,7 @@ mod tests {
     #[test]
     fn dock_anchor_roundtrips_and_stays_on_negative_output(){
         let work=RECT{left:-1080,top:-731,right:0,bottom:1141};
-        for side in [crate::dock::DockSide::Bottom,crate::dock::DockSide::Left,crate::dock::DockSide::Right]{
+        for side in [crate::dock::DockSide::Bottom,crate::dock::DockSide::Top,crate::dock::DockSide::Left,crate::dock::DockSide::Right]{
             let a=DockAnchor{point:POINT{x:-1035,y:-620},side};
             let (w,l)=a.encode();
             let decoded=DockAnchor::decode(w,l);

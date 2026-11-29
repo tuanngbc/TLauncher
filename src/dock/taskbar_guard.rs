@@ -4,24 +4,40 @@ use std::{
     io::{self,Write},
     path::PathBuf,
     os::windows::process::CommandExt,
-    process::{Child,Command,Stdio},
+    process::{Command,Stdio},
+    sync::mpsc,
     time::{Duration,Instant,SystemTime,UNIX_EPOCH},
 };
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{GetMonitorInfoW,MonitorFromWindow,MONITORINFO,MONITOR_DEFAULTTONEAREST},
-    System::Threading::{CreateEventW,OpenEventW,OpenProcess,QueryFullProcessImageNameW,SetEvent,WaitForSingleObject,PROCESS_QUERY_LIMITED_INFORMATION},
+    System::Threading::{CreateEventW,GetCurrentProcess,GetProcessTimes,OpenEventW,OpenProcess,QueryFullProcessImageNameW,SetEvent,WaitForSingleObject,PROCESS_QUERY_LIMITED_INFORMATION},
     UI::{Accessibility::{SetWinEventHook,UnhookWinEvent,HWINEVENTHOOK},Input::KeyboardAndMouse::{RegisterHotKey,UnregisterHotKey,MOD_ALT,MOD_CONTROL,MOD_NOREPEAT,MOD_SHIFT,VK_F12},
         Shell::{SHAppBarMessage,APPBARDATA,ABM_GETSTATE,ABS_AUTOHIDE},WindowsAndMessaging::*},
 };
 
 pub(crate) const ARG:&str="--dock-taskbar-guard";
+const BOOTSTRAP:&str="--dock-guard-bootstrap";
 const SYNC:u32=0x0010_0000; // SYNCHRONIZE access
 const SIGNAL:u32=0x0002; // EVENT_MODIFY_STATE access
 const HOTKEY:i32=1;
 const QUIET_PROCESS:u32=0x0800_0000; // CREATE_NO_WINDOW
 
+fn process_command(role:&str,args:&[String])->io::Result<Command>{
+    let mut command=Command::new(env::current_exe()?);
+    #[cfg(test)]
+    if env::var_os("TUANPC_GUARD_FIXTURE").is_some(){
+        let request=std::iter::once(env::current_exe()?.to_string_lossy().into_owned()).chain(std::iter::once(role.into())).chain(args.iter().cloned()).collect::<Vec<_>>();
+        command.args(["--ignored","--exact","dock::taskbar_guard::tests::native_guardian_fixture_process","--nocapture"])
+            .env("TUANPC_GUARD_FIXTURE",serde_json::to_string(&request).map_err(io::Error::other)?);
+        return Ok(command);
+    }
+    command.arg(role).args(args);Ok(command)
+}
+
 struct Handle(HANDLE);
+// Kernel handles can be moved between threads; this owner closes exactly once.
+unsafe impl Send for Handle{}
 impl Handle{
     fn from_raw(value:HANDLE)->io::Result<Self>{if value.is_null(){Err(io::Error::last_os_error())}else{Ok(Self(value))}}
     fn fired(&self)->bool{unsafe{WaitForSingleObject(self.0,0)==WAIT_OBJECT_0}}
@@ -270,8 +286,61 @@ impl Exit{
     }
 }
 
+struct ProcessHandle{handle:Handle,pid:u32}
+pub(super) struct GuardProcess{process:Option<ProcessHandle>,answer:Option<mpsc::Receiver<io::Result<ProcessHandle>>>}
+impl GuardProcess{
+    fn spawn(mut command:Command)->io::Result<Self>{
+        command.stdout(Stdio::piped());
+        let mut child=command.spawn()?;
+        let (tx,answer)=mpsc::sync_channel(1);
+        thread::Builder::new().name("TLauncher guardian bootstrap".into()).spawn(move||{
+            let result=(||{
+                use std::io::BufRead;
+                // Read the explicit acknowledgement, not pipe EOF: a
+                // detached descendant can retain an inherited pipe writer.
+                let stdout=child.stdout.take().ok_or_else(||io::Error::other("Missing Guardian response pipe"))?;
+                let mut reader=io::BufReader::new(stdout);
+                let mut response=None;
+                for line in (&mut reader).lines().take(32){
+                    let line=line?;
+                    if let Some((_,fields))=line.split_once("TLAUNCHER_GUARDIAN "){response=Some(fields.to_owned());break;}
+                }
+                let line=response.ok_or_else(||io::Error::other("Missing Guardian bootstrap response"))?;
+                if !child.wait()?.success(){return Err(io::Error::other("Guardian bootstrap failed"));}
+                let mut fields=line.split_whitespace();
+                let pid=fields.next().and_then(|v|v.parse::<u32>().ok()).ok_or_else(||io::Error::other("Missing Guardian identity"))?;
+                let birth=fields.next().and_then(|v|u64::from_str_radix(v,16).ok()).ok_or_else(||io::Error::other("Missing Guardian birth time"))?;
+                unsafe{
+                    let handle=Handle::from_raw(OpenProcess(SYNC|PROCESS_QUERY_LIMITED_INFORMATION,0,pid))?;
+                    if process_birth(handle.0)!=Some(birth)||!same_executable(handle.0){return Err(io::Error::other("Guardian identity mismatch"));}
+                    Ok(ProcessHandle{handle,pid})
+                }
+            })();
+            let _=tx.send(result);
+        })?;
+        Ok(Self{process:None,answer:Some(answer)})
+    }
+    pub(super) fn try_wait(&mut self)->io::Result<Option<std::process::ExitStatus>>{
+        use std::os::windows::process::ExitStatusExt;
+        if let Some(answer)=self.answer.as_ref(){
+            match answer.try_recv(){
+                Ok(result)=>{self.process=Some(result?);self.answer=None;}
+                Err(mpsc::TryRecvError::Empty)=>return Ok(None),
+                Err(mpsc::TryRecvError::Disconnected)=>return Err(io::Error::other("Guardian bootstrap disconnected")),
+            }
+        }
+        let process=self.process.as_ref().ok_or_else(||io::Error::other("Guardian handle missing"))?;
+        if !process.handle.fired(){return Ok(None);}
+        let mut code=0;
+        if unsafe{windows_sys::Win32::System::Threading::GetExitCodeProcess(process.handle.0,&mut code)}==0{return Err(io::Error::last_os_error());}
+        Ok(Some(std::process::ExitStatus::from_raw(code)))
+    }
+    fn id(&self)->Option<u32>{self.process.as_ref().map(|p|p.pid)}
+}
+
 pub(super) struct Watch {
-    child:Option<Child>, stop:Handle, ready:Handle, armed:Handle, pulse:Handle, hidden:Vec<WindowId>, started:Instant,
+    child:Option<GuardProcess>, stop:Handle, ready:Handle, armed:Handle, pulse:Handle, hidden:Vec<WindowId>, started:Instant,
+    token:u128,
 }
 impl Watch {
     pub(super) fn restore_count(&self)->usize{self.hidden.len()}
@@ -279,7 +348,14 @@ impl Watch {
         let all=snapshot().ok_or("Thanh tác vụ Windows chưa sẵn sàng.")?;
         let hidden=all.iter().filter(|item|item.visible).map(|item|item.id).collect::<Vec<_>>();
         if hidden.is_empty(){return Err("Không thấy thanh tác vụ để ẩn.".into());}
+        Self::start_with(all,hidden)
+    }
+    #[cfg(test)]
+    pub(super) unsafe fn start_motion_fixture()->Result<Self,String>{Self::start_motion()}
+    pub(super) unsafe fn start_motion()->Result<Self,String>{Self::start_with(Vec::new(),Vec::new())}
+    unsafe fn start_with(all:Vec<Snapshot>,hidden:Vec<WindowId>)->Result<Self,String>{
         let pid=std::process::id();
+        let birth=process_birth(GetCurrentProcess()).ok_or("Không xác minh được phiên tiến trình TLauncher.")?;
         let token=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
         let event=|role,manual|Handle::from_raw(CreateEventW(ptr::null(),manual,0,name(pid,token,role).as_ptr())).map_err(|e|e.to_string());
         let stop=event("Stop",1)?;
@@ -287,19 +363,30 @@ impl Watch {
         let ready=event("Ready",1)?;
         let pulse=event("Pulse",0)?;
         let expected=all.iter().map(|v|format!("{}:{}:{}:{}",v.id.handle,v.id.pid,v.id.thread,u8::from(v.visible))).collect::<Vec<_>>().join(",");
-        let exe=env::current_exe().map_err(|e|e.to_string())?;
-        let mut command=Command::new(exe);
-        command.arg(ARG).arg(pid.to_string()).arg(format!("{token:032x}")).arg(expected)
+        let mut command=process_command(BOOTSTRAP,&[pid.to_string(),format!("{token:032x}"),expected,format!("{birth:016x}")]).map_err(|e|e.to_string())?;
+        command
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(QUIET_PROCESS)
             .env_remove("TUANPC_DESK_TASKBAR_TRIAL_TRACE");
         if let Some(profile)=crate::trial::data_dir(){command.env("TUANPC_DESK_TASKBAR_TRIAL_TRACE",profile);}
-        let child=command.spawn().map_err(|e|e.to_string())?;
-        Ok(Self{child:Some(child),stop,ready,armed,pulse,hidden,started:Instant::now()})
+        let child=GuardProcess::spawn(command).map_err(|e|e.to_string())?;
+        Ok(Self{child:Some(child),stop,ready,armed,pulse,hidden,started:Instant::now(),token})
+    }
+    pub(super) fn motion_session(&self)->Option<(u32,String)>{
+        if !self.ready.fired()||!self.armed.fired()||self.stop.fired(){return None;}
+        let pid=self.child.as_ref()?.id()?;
+        let process=unsafe{Handle::from_raw(OpenProcess(SYNC,0,pid)).ok()?};
+        if process.fired(){return None;}
+        let marker=name(std::process::id(),self.token,"Motion");
+        Some((pid,String::from_utf16_lossy(&marker[..marker.len()-1])))
     }
     pub(super) fn poll(&mut self)->Result<bool,Exit>{
         match self.child.as_mut().ok_or(Exit::LinkLost)?.try_wait(){
             Ok(Some(status))=>return Err(Exit::from_code(status.code())),
-            Err(_)=>return Err(Exit::LinkLost),
+            Err(error)=>{
+                crate::log!("GUARDIAN_HANDSHAKE {error}");
+                #[cfg(test)] eprintln!("GUARDIAN_HANDSHAKE {error}");
+                return Err(Exit::LinkLost);
+            }
             Ok(None)=>{}
         }
         if unsafe{SetEvent(self.pulse.0)}==0{return Err(Exit::LinkLost);}
@@ -307,7 +394,7 @@ impl Watch {
         if self.started.elapsed()>Duration::from_secs(4){return Err(Exit::ReadyTimeout);}
         Ok(false)
     }
-    pub(super) fn stop(mut self)->Option<Child>{
+    pub(super) fn stop(mut self)->Option<GuardProcess>{
         // Drop signals stop and restores; retain the process handle so a
         // successor cannot claim the recovery hotkey until cleanup has ended.
         self.child.take()
@@ -328,28 +415,53 @@ unsafe fn same_executable(handle:HANDLE)->bool{
     let candidate=String::from_utf16_lossy(&path[..len as usize]);
     env::current_exe().is_ok_and(|own|own.to_string_lossy().eq_ignore_ascii_case(&candidate))
 }
+unsafe fn process_birth(handle:HANDLE)->Option<u64>{
+    let (mut created,mut exited,mut kernel,mut user):(FILETIME,FILETIME,FILETIME,FILETIME)=mem::zeroed();
+    (GetProcessTimes(handle,&mut created,&mut exited,&mut kernel,&mut user)!=0)
+        .then_some((u64::from(created.dwHighDateTime)<<32)|u64::from(created.dwLowDateTime))
+        .filter(|stamp|*stamp!=0)
+}
 
 pub(crate) fn watchdog(args:&[String])->bool{
+    if args.get(1).map(String::as_str)==Some(BOOTSTRAP){
+        if args.len()!=6{return true;}
+        // The short-lived intermediate exits before the Guardian is adopted.
+        // End-process-tree against TLauncher then cannot take recovery with it.
+        let result=(||->io::Result<()>{
+            use std::os::windows::io::AsRawHandle;
+            let child=process_command(ARG,&args[2..])?
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(QUIET_PROCESS).spawn()?;
+            let stamp=unsafe{process_birth(child.as_raw_handle() as HANDLE)}.ok_or_else(||io::Error::other("Guardian birth unavailable"))?;
+            println!("TLAUNCHER_GUARDIAN {} {stamp:016x}",child.id());io::stdout().flush()?;
+            Ok(())
+        })();
+        if result.is_err(){std::process::exit(1);}
+        return true;
+    }
     if args.get(1).map(String::as_str)!=Some(ARG){return false;}
-    if args.len()!=5{return true;}
+    if args.len()!=6{return true;}
     let Some(pid)=args[2].parse::<u32>().ok().filter(|&p|p!=0&&p!=std::process::id())else{return true;};
     let Ok(token)=u128::from_str_radix(&args[3],16)else{return true;};
+    let Ok(birth)=u64::from_str_radix(&args[5],16)else{return true;};
     let parse=|item:&str|->Option<Snapshot>{
         let mut f=item.split(':');
         let id=WindowId{handle:f.next()?.parse().ok()?,pid:f.next()?.parse().ok()?,thread:f.next()?.parse().ok()?};
         let visible=match f.next()?{"0"=>false,"1"=>true,_=>return None};
         f.next().is_none().then_some(Snapshot{id,visible})
     };
-    let Some(expected)=args[4].split(',').map(parse).collect::<Option<Vec<_>>>()else{return true;};
+    let expected=if args[4].is_empty(){Vec::new()}else{
+        let Some(expected)=args[4].split(',').map(parse).collect::<Option<Vec<_>>>()else{return true;};expected
+    };
     unsafe{
         let Ok(parent)=Handle::from_raw(OpenProcess(SYNC|PROCESS_QUERY_LIMITED_INFORMATION,0,pid))else{return true;};
-        if !same_executable(parent.0){return true;}
+        if process_birth(parent.0)!=Some(birth)||parent.fired()||!same_executable(parent.0){return true;}
         let event=|role,access|Handle::from_raw(OpenEventW(access,0,name(pid,token,role).as_ptr()));
         let (Ok(stop),Ok(ready),Ok(armed),Ok(pulse))=(event("Stop",SYNC),event("Ready",SIGNAL),
             event("Armed",SIGNAL),event("Pulse",SYNC))else{return true;};
         let started=Instant::now();
         let proof=trace_path();
-        let reason=watch(parent,stop,ready,armed,pulse,&expected,proof.as_deref(),started);
+        let marker=name(pid,token,"Motion");let marker=String::from_utf16_lossy(&marker[..marker.len()-1]);
+        let reason=watch(parent,stop,ready,armed,pulse,&expected,proof.as_deref(),started,&marker);
         if proof.is_some(){let current=snapshot();trace(proof.as_deref(),&format!("exit:{reason:?}"),started,current.as_deref());}
         std::process::exit(reason as i32);
     }
@@ -372,8 +484,8 @@ impl InventoryGap{
     }
 }
 
-unsafe fn watch(parent:Handle,stop:Handle,ready:Handle,armed:Handle,pulse:Handle,expected:&[Snapshot],proof:Option<&std::path::Path>,started:Instant)->Exit{
-    let Some(starting)=snapshot()else{return Exit::ExplorerChanged;};
+unsafe fn watch(parent:Handle,stop:Handle,ready:Handle,armed:Handle,pulse:Handle,expected:&[Snapshot],proof:Option<&std::path::Path>,started:Instant,motion_marker:&str)->Exit{
+    let Some(starting)=(if expected.is_empty(){Some(Vec::new())}else{snapshot()})else{return Exit::ExplorerChanged;};
     // Visibility may change between the parent's snapshot and this child,
     // especially when the previous session just restored Explorer.
     if health(expected,Some(&starting))==Some(Exit::ExplorerChanged){return Exit::ExplorerChanged;}
@@ -382,12 +494,16 @@ unsafe fn watch(parent:Handle,stop:Handle,ready:Handle,armed:Handle,pulse:Handle
     let mut msg:MSG=mem::zeroed();
     PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_NOREMOVE);
     if RegisterHotKey(ptr::null_mut(),HOTKEY,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F12 as u32)==0{return Exit::HotkeyUnavailable;}
-    struct Restore(Vec<WindowId>);
+    struct Restore(Vec<WindowId>,String);
     impl Drop for Restore{
-        fn drop(&mut self){unsafe{restore(&self.0);UnregisterHotKey(ptr::null_mut(),HOTKEY);}}
+        fn drop(&mut self){unsafe{super::window_lease::recover(&self.1);restore(&self.0);UnregisterHotKey(ptr::null_mut(),HOTKEY);}}
     }
-    let mut rollback=Restore(Vec::new());
+    let mut rollback=Restore(Vec::new(),motion_marker.into());
     if SetEvent(armed.0)==0{return Exit::LinkLost;}
+    if expected.is_empty(){
+        if SetEvent(ready.0)==0{return Exit::LinkLost;}
+        return wait_for_restore(&[parent.0,stop.0,pulse.0],250,Duration::from_secs(6),||None);
+    }
     for pass in 0..60{
         if parent.fired()||stop.fired(){return Exit::Requested;}
         let rows=if pass==0{Some(starting.clone())}else{snapshot()};
@@ -521,6 +637,79 @@ unsafe fn wait_for_restore(signals:&[HANDLE;3],interval:u32,lease:Duration,mut h
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    #[ignore="child dispatcher for the hosted detached Guardian fixture"]
+    fn native_guardian_fixture_process(){
+        if env::var("GITHUB_ACTIONS").as_deref()!=Ok("true"){return;}
+        let request=env::var("TUANPC_GUARD_FIXTURE").unwrap();
+        if let Ok(args)=serde_json::from_str::<Vec<String>>(&request){assert!(watchdog(&args));return;}
+        let request:serde_json::Value=serde_json::from_str(&request).unwrap();
+        unsafe{
+            let mut watch=Watch::start_motion_fixture().unwrap();let start=Instant::now();
+            while !watch.poll().unwrap()||watch.motion_session().is_none(){
+                assert!(start.elapsed()<Duration::from_secs(8),"Guardian handshake ready={} armed={} stop={} adopted={:?}",watch.ready.fired(),watch.armed.fired(),watch.stop.fired(),watch.child.as_ref().and_then(GuardProcess::id));thread::sleep(Duration::from_millis(20));
+            }
+            let (pid,marker)=watch.motion_session().unwrap();
+            super::super::TASKBAR_WATCH.with(|w|w.replace(Some(watch)));
+            let lease=super::super::window_lease::Lease::begin(request["hwnd"].as_u64().unwrap() as usize as HWND).unwrap();
+            let topmost=super::super::window_lease::Lease::begin_topmost(request["hwnd"].as_u64().unwrap() as usize as HWND).unwrap();
+            let start=Instant::now();
+            while lease.status()==0||topmost.status()==0{
+                super::super::TASKBAR_WATCH.with(|w|w.borrow_mut().as_mut().unwrap().poll().unwrap());
+                assert!(start.elapsed()<Duration::from_secs(5));thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(lease.status(),1);
+            assert_eq!(topmost.status(),1);
+            std::fs::write(request["ready"].as_str().unwrap(),serde_json::json!({"guardian":pid,"marker":marker}).to_string()).unwrap();
+            // Deliberately stop UI heartbeats to simulate a main-thread hang.
+            loop{thread::sleep(Duration::from_secs(1));}
+        }
+    }
+    #[test]
+    #[ignore="real detached Guardian, synthetic owner tree termination and heartbeat loss on hosted Windows"]
+    fn native_detached_guardian_recovers_after_tree_exit_and_ui_hang(){
+        if env::var("GITHUB_ACTIONS").as_deref()!=Ok("true"){return;}
+        struct Child(std::process::Child);impl Drop for Child{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+        unsafe{
+            let hwnd=CreateWindowExW(0,wide("STATIC").as_ptr(),wide("Detached Guardian synthetic target").as_ptr(),WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+                50,50,320,180,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),ptr::null());
+            assert!(!hwnd.is_null());let original=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+            let pump_until=|condition:&dyn Fn()->bool|{
+                let start=Instant::now();let mut msg:MSG=mem::zeroed();
+                while !condition(){
+                    while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
+                    assert!(start.elapsed()<Duration::from_secs(14),"detached Guardian failed to restore synthetic target");thread::sleep(Duration::from_millis(10));
+                }
+            };
+            for mode in ["tree-exit","ui-hang"]{
+                let path=PathBuf::from(env::var_os("RUNNER_TEMP").unwrap()).join(format!("guardian-{mode}-{}.json",std::process::id()));
+                let _=std::fs::remove_file(&path);
+                let request=serde_json::json!({"hwnd":hwnd as usize,"ready":path});
+                let mut owner=Child(Command::new(env::current_exe().unwrap()).args(["--ignored","--exact","dock::taskbar_guard::tests::native_guardian_fixture_process","--nocapture"])
+                    .env("TUANPC_GUARD_FIXTURE",request.to_string()).stdout(Stdio::inherit()).spawn().unwrap());
+                pump_until(&||path.is_file());
+                let proof:serde_json::Value=serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                let guardian=Handle::from_raw(OpenProcess(SYNC,0,proof["guardian"].as_u64().unwrap() as u32)).unwrap();
+                let marker=wide(proof["marker"].as_str().unwrap());
+                let topmost_marker=wide(&(proof["marker"].as_str().unwrap().to_owned()+"_Topmost"));
+                assert!(!GetPropW(hwnd,marker.as_ptr()).is_null());
+                assert!(!GetPropW(hwnd,topmost_marker.as_ptr()).is_null());
+                assert_ne!(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST as isize,0);
+                if mode=="tree-exit"{
+                    // The only target is this freshly created synthetic test
+                    // owner. Production/application processes are never used.
+                    let status=Command::new("taskkill.exe").args(["/PID",&owner.0.id().to_string(),"/T","/F"]).status().unwrap();
+                    assert!(status.success());owner.0.wait().unwrap();
+                }
+                pump_until(&||GetWindowLongPtrW(hwnd,GWL_EXSTYLE)==original&&GetPropW(hwnd,marker.as_ptr()).is_null()&&GetPropW(hwnd,topmost_marker.as_ptr()).is_null()&&guardian.fired());
+                assert_ne!(IsWindowVisible(hwnd),0);
+                if mode=="ui-hang"{assert!(owner.0.try_wait().unwrap().is_none(),"hung owner stays alive while independent Guardian restores");}
+                let _=std::fs::remove_file(&path);
+                println!("WINDOW_GUARDIAN mode={mode} foreign_style=RESTORED topmost=RESTORED journal=CLEARED owner_memory=NOT_REQUIRED");
+            }
+            DestroyWindow(hwnd);
+        }
+    }
     #[test]
     fn transient_missing_shell_inventory_is_not_an_explorer_restart(){
         let start=Instant::now();

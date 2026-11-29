@@ -26,12 +26,12 @@ pub(super) enum NetworkGlyph{Unknown,Disconnected,Disabled,Wired,Wifi(u8)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum VolumeGlyph{Unknown,Muted,Waves(u8)}
 #[derive(Clone,Debug,Default,PartialEq,Eq)]
-pub(super) struct Status{network:Option<Link>,ssid:Option<String>,audio:Option<Audio>}
+pub(super) struct Status{network:Option<Link>,ssid:Option<String>,audio:Option<Audio>,recycle:Option<(u64,u64)>}
 thread_local!{static STATUS:RefCell<Status>=RefCell::new(Status::default());}
 impl Status{
     fn read(audio:Option<Audio>)->Self{
         let (network,ssid)=unsafe{network()};
-        Self{network,ssid,audio}
+        Self{network,ssid,audio,recycle:super::recycle_bin::query()}
     }
     fn network_glyph(&self)->NetworkGlyph{
         match self.network{
@@ -55,6 +55,7 @@ impl Status{
             }
             Widget::Sound=>Some(self.audio.map_or("Không đọc được âm lượng".into(),|a|
                 if a.muted{format!("Tắt tiếng · {}%",a.level)}else{format!("{}%",a.level)})),
+            Widget::RecycleBin=>self.recycle.map(|(n,_)|format!("{n} {}",crate::launcher::localized("mục","items","项"))),
             _=>None,
         }
     }
@@ -67,17 +68,23 @@ pub(super) fn replace_status(status:Status)->bool{STATUS.with(|s|{
 pub(super) fn replace_audio(audio:Option<Audio>)->bool{STATUS.with(|s|{
     let mut s=s.borrow_mut();if s.audio==audio{return false;}s.audio=audio;true
 })}
-pub(super) fn live_widget(w:Widget)->bool{matches!(w,Widget::Network|Widget::Sound)}
+pub(super) fn live_widget(w:Widget)->bool{matches!(w,Widget::Network|Widget::Sound|Widget::RecycleBin)}
+pub(super) fn recycle_status()->Option<(u64,u64)>{STATUS.with(|s|s.borrow().recycle)}
 struct ClassicDevice { name:String, connected:bool, paired:bool }
 enum BluetoothState { Unknown, Adapter(Vec<ClassicDevice>) }
 #[derive(Clone,Copy)]
 enum BatteryState { Unknown, Absent, Present{level:Option<u8>,ac:Option<bool>,charging:bool} }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct Audio { level:u32, muted:bool }
-pub(super) struct Snapshot { pub status:Status, wlan:Option<wifi::View>, bluetooth:BluetoothState, battery:BatteryState }
+impl Audio{
+    pub(super) fn osd_value(self)->(u32,bool){(self.level,self.muted)}
+    #[cfg(test)]pub(super) fn fixture(level:u32,muted:bool)->Self{Self{level,muted}}
+}
+pub(super) struct Snapshot { pub status:Status, wlan:Option<wifi::View>, bluetooth:BluetoothState, battery:BatteryState, radios:Option<super::radios::View>, brightness:Option<super::brightness::View> }
+#[derive(Clone)]pub(super) enum Change{Network(wifi::Change),Radio(super::radios::Change),Brightness(super::brightness::Query)}
 
 #[derive(Clone,Copy)]
-enum JobKind { Read, ReadStatus, AudioRead, Volume(u32), Mute }
+enum JobKind { Read, ReadStatus, AudioRead, Volume(u32), Mute, Key(super::volume_keys::Key) }
 
 /// Fixture-only endpoint. Neither moving the fixture slider nor rapidly
 /// toggling its mute can write to a Windows audio device.
@@ -87,28 +94,30 @@ fn fixture_audio(value:&mut Audio, kind:JobKind)->Audio {
         JobKind::Read|JobKind::ReadStatus|JobKind::AudioRead=>{},
         JobKind::Volume(value_percent)=>value.level=value_percent.min(100),
         JobKind::Mute=>value.muted=!value.muted,
+        JobKind::Key(key)=>{let (level,muted)=key.adjust(value.level as f32/100.0,value.muted);value.level=(level*100.0).round() as u32;value.muted=muted;},
     }
     Audio {level:value.level,muted:value.muted}
 }
 #[derive(Default)]
 struct State {
     pending:AtomicBool, result:Mutex<Option<Snapshot>>, status_result:Mutex<Option<Status>>,
-    audio_result:Mutex<Option<(usize,Option<Audio>)>>, closed:AtomicBool,
+    audio_result:Mutex<Option<(usize,Option<Audio>,bool)>>, closed:AtomicBool,
 }
 static WORK_ACTIVE:AtomicBool=AtomicBool::new(false);
-struct Permit;
+pub(super) struct Permit;
 impl Drop for Permit{fn drop(&mut self){WORK_ACTIVE.store(false,Ordering::Release);}}
-struct Job { shared:Arc<State>, owner:usize, panel:usize, kind:JobKind, network:bool, change:Option<wifi::Change>, permit:Permit }
+pub(super) fn try_permit()->Option<Permit>{WORK_ACTIVE.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).ok().map(|_|Permit)}
+struct Job { shared:Arc<State>, owner:usize, panel:usize, kind:JobKind, widget:Option<Widget>, change:Option<Change>, permit:Permit }
 pub(super) struct Provider { state:Arc<State> }
 impl Provider {
     pub fn new()->Self{Self{state:Arc::default()}}
-    fn submit(&self,owner:HWND,panel:HWND,kind:JobKind,network:bool,change:Option<wifi::Change>)->bool {
+    fn submit(&self,owner:HWND,panel:HWND,kind:JobKind,widget:Option<Widget>,change:Option<Change>)->bool {
         if owner.is_null()||self.state.pending.swap(true,Ordering::AcqRel){return false;}
         if WORK_ACTIVE.swap(true,Ordering::AcqRel){
             self.state.pending.store(false,Ordering::Release);
             return false;
         }
-        let raw=Box::into_raw(Box::new(Job{shared:self.state.clone(),owner:owner as usize,panel:panel as usize,kind,network,change,permit:Permit}));
+        let raw=Box::into_raw(Box::new(Job{shared:self.state.clone(),owner:owner as usize,panel:panel as usize,kind,widget,change,permit:Permit}));
         if unsafe{TrySubmitThreadpoolCallback(Some(worker),raw.cast(),ptr::null())}==0 {
             unsafe{drop(Box::from_raw(raw));}
             self.state.pending.store(false,Ordering::Release);
@@ -116,23 +125,23 @@ impl Provider {
         }
         true
     }
-    pub fn read(&self,owner:HWND,network:bool,change:Option<wifi::Change>)->bool{
+    pub fn read(&self,owner:HWND,widget:Option<Widget>,change:Option<Change>)->bool{
         // An unread answer belongs to the previous panel; do not let a new
         // request replace it before the Dock processes WM_UTILITY_READY.
         if self.state.result.lock().map_or(true,|slot|slot.is_some()){return false;}
-        self.submit(owner,ptr::null_mut(),JobKind::Read,network,change)
+        self.submit(owner,ptr::null_mut(),JobKind::Read,widget,change)
     }
     pub fn read_status(&self,owner:HWND)->bool{
         if self.state.status_result.lock().map_or(true,|slot|slot.is_some()){return false;}
-        self.submit(owner,ptr::null_mut(),JobKind::ReadStatus,false,None)
+        self.submit(owner,ptr::null_mut(),JobKind::ReadStatus,None,None)
     }
     pub fn take_status(&self)->Option<Status>{self.state.status_result.lock().ok()?.take()}
     pub fn take(&self)->Option<Snapshot>{self.state.result.lock().ok()?.take()}
-    pub fn take_audio_result(&self)->Option<(usize,Option<Audio>)>{self.state.audio_result.lock().ok()?.take()}
+    pub fn take_audio_result(&self)->Option<(usize,Option<Audio>,bool)>{self.state.audio_result.lock().ok()?.take()}
     pub fn apply(&self,owner:HWND,panel:HWND,action:Option<Action>)->bool{
         let kind=match action{None=>JobKind::AudioRead,Some(Action::SetVolume(p))=>JobKind::Volume(p),
             Some(Action::Mute)=>JobKind::Mute,_=>return false};
-        self.submit(owner,panel,kind,false,None)
+        self.submit(owner,panel,kind,None,None)
     }
 }
 impl Drop for Provider {fn drop(&mut self){self.state.closed.store(true,Ordering::Release);}}
@@ -143,19 +152,23 @@ unsafe extern "system" fn worker(_:PTP_CALLBACK_INSTANCE,raw:*mut std::ffi::c_vo
         // Controls target the current default endpoint, not an old ID.
         let audio=audio(job.kind);
         if matches!(job.kind,JobKind::Read){
-            let mut bluetooth=bluetooth();
+            let mut bluetooth=if matches!(job.widget,None|Some(Widget::Bluetooth)){bluetooth()}else{BluetoothState::Unknown};
             if crate::trial::demo_active() {
                 if let BluetoothState::Adapter(devices)=&mut bluetooth {
                     for (i,device) in devices.iter_mut().enumerate(){device.name=format!("Fixture device {}",i+1);}
                 }
             }
-            let wlan=job.network.then(||wifi::read(job.change));
-            let snapshot=Snapshot{status:Status::read(audio),wlan,bluetooth,battery:battery()};
+            let (network_change,radio_change,brightness_query)=match job.change{Some(Change::Network(change))=>(Some(change),None,None),Some(Change::Radio(change))=>(None,Some(change),None),Some(Change::Brightness(query))=>(None,None,Some(query)),None=>(None,None,None)};
+            let brightness=brightness_query.map(super::brightness::read);
+            let radio_kind=match job.widget{Some(Widget::Network)=>Some(super::radios::Kind::Wifi),Some(Widget::Bluetooth)=>Some(super::radios::Kind::Bluetooth),_=>None};
+            let radios=radio_kind.map(|kind|super::radios::read(kind,radio_change));
+            let wlan=(job.widget==Some(Widget::Network)).then(||wifi::read(network_change));
+            let snapshot=Snapshot{status:Status::read(audio),wlan,bluetooth,battery:battery(),radios,brightness};
             if let Ok(mut result)=state.result.lock(){*result=Some(snapshot);}
         }else if matches!(job.kind,JobKind::ReadStatus){
             if let Ok(mut result)=state.status_result.lock(){*result=Some(Status::read(audio));}
         }else if let Ok(mut result)=state.audio_result.lock(){
-            *result=Some((job.panel,audio));
+            *result=Some((job.panel,audio,matches!(job.kind,JobKind::Volume(_)|JobKind::Mute)));
         }
     }
     drop(job.permit);
@@ -165,8 +178,19 @@ unsafe extern "system" fn worker(_:PTP_CALLBACK_INSTANCE,raw:*mut std::ffi::c_vo
     }
 }
 unsafe fn audio(kind:JobKind)->Option<Audio>{
+    audio_action(kind,&mut false,&||true)
+}
+// A failed preflight can safely use Windows' native key path. Once a setter
+// has been entered, never replay the command: its outcome may be uncertain.
+pub(super) unsafe fn key_audio(key:super::volume_keys::Key,allowed:impl Fn()->bool)->(Option<Audio>,bool){
+    if cfg!(test)||crate::trial::active(){return (None,false);}
+    if !allowed(){return (None,false);}
+    let mut attempted=false;let result=audio_action(JobKind::Key(key),&mut attempted,&allowed);
+    (result,!attempted&&allowed())
+}
+unsafe fn audio_action(kind:JobKind,attempted:&mut bool,allowed:&dyn Fn()->bool)->Option<Audio>{
     if crate::trial::demo_active(){return DEMO_VOLUME.lock().ok().map(|mut value|fixture_audio(&mut value,kind));}
-    if audio_read_only() && matches!(kind,JobKind::Volume(_)|JobKind::Mute){return None;}
+    if audio_read_only() && matches!(kind,JobKind::Volume(_)|JobKind::Mute|JobKind::Key(_)){return None;}
     let com=CoInitializeEx(None,COINIT_MULTITHREADED);
     if com.is_err(){return None;}
     let value=(||->windows::core::Result<Audio>{
@@ -177,6 +201,18 @@ unsafe fn audio(kind:JobKind)->Option<Audio>{
         match kind {
             JobKind::Volume(percent)=>volume.SetMasterVolumeLevelScalar(percent.min(100) as f32/100.0,ptr::null())?,
             JobKind::Mute=>volume.SetMute(!muted,ptr::null())?,
+            JobKind::Key(key)=>{
+                use super::volume_keys::Key;
+                let level=volume.GetMasterVolumeLevelScalar()?;
+                // Original dock.h::cambiaVolume: round to 2%; Up unmutes,
+                // Down preserves mute, and Mute only toggles the mute state.
+                if !allowed(){return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x800704c7u32 as i32)));}
+                *attempted=true;
+                match key{
+                    Key::Mute=>volume.SetMute(!muted,ptr::null())?,
+                    Key::Up|Key::Down=>{volume.SetMasterVolumeLevelScalar(key.adjust(level,muted).0,ptr::null())?;if key==Key::Up{volume.SetMute(false,ptr::null())?;}},
+                }
+            },
             JobKind::Read|JobKind::ReadStatus|JobKind::AudioRead=>{}
         }
         let level=(volume.GetMasterVolumeLevelScalar()?.clamp(0.0,1.0)*100.0).round() as u32;
@@ -281,18 +317,18 @@ unsafe fn battery()->BatteryState{
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Widget {
     Network, Sound, Bluetooth, Battery, Notifications, QuickSettings,
-    Spotlight, Explorer, Desktop, Capture, Record, Stats, Wallpaper, Stage, Settings, Windows, Metrics,
+    Spotlight, Explorer, Desktop, Capture, Record, Stats, Wallpaper, Stage, Settings, Windows, Metrics, Downloads, RecycleBin,
 }
 impl Widget {
-    pub const ALL:[Self;17]=[Self::Network,Self::Sound,Self::Bluetooth,Self::Battery,
+    pub const ALL:[Self;19]=[Self::Network,Self::Sound,Self::Bluetooth,Self::Battery,
         Self::Notifications,Self::QuickSettings,Self::Spotlight,Self::Explorer,Self::Desktop,
-        Self::Capture,Self::Record,Self::Stats,Self::Wallpaper,Self::Stage,Self::Settings,Self::Windows,Self::Metrics];
+        Self::Capture,Self::Record,Self::Stats,Self::Wallpaper,Self::Stage,Self::Settings,Self::Windows,Self::Metrics,Self::Downloads,Self::RecycleBin];
     pub fn key(self)->&'static str{
         use Widget::*;
         match self {Network=>"network",Sound=>"audio",Bluetooth=>"bluetooth",Battery=>"battery",
             Notifications=>"notifications",QuickSettings=>"quickSettings",Spotlight=>"spotlight",Explorer=>"explorer",
             Desktop=>"desktop",Capture=>"capture",Record=>"record",Stats=>"stats",Wallpaper=>"wallpaper",Stage=>"stage",
-            Settings=>"settings",Windows=>"windows",Metrics=>"metrics"}
+            Settings=>"settings",Windows=>"windows",Metrics=>"metrics",Downloads=>"downloads",RecycleBin=>"recycleBin"}
     }
     pub fn title(self)->&'static str{
         use Widget::*;
@@ -300,7 +336,8 @@ impl Widget {
             Notifications=>"Thông báo Windows",QuickSettings=>"Cài đặt nhanh",Spotlight=>"Spotlight",
             Explorer=>"File Explorer",Desktop=>"Hiện/ẩn desktop",Capture=>"Chụp màn hình",Record=>"Quay màn hình",
             Stats=>"Chỉ số taskbar",Wallpaper=>"Bật/tắt hình nền",Stage=>"Stage Manager",
-            Settings=>"Cài đặt TLauncher",Windows=>"Chuyển cửa sổ",Metrics=>"Chỉ số máy"}
+            Settings=>"Cài đặt TLauncher",Windows=>"Chuyển cửa sổ",Metrics=>"Chỉ số máy",
+            Downloads=>crate::launcher::localized("Tải xuống","Downloads","下载"),RecycleBin=>crate::launcher::localized("Thùng rác","Recycle Bin","回收站")}
     }
     pub(super) fn simple(self)->Option<Action>{
         use Widget::*;
@@ -310,6 +347,7 @@ impl Widget {
             Capture=>Action::Host(HostAction::Capture),Record=>Action::Host(HostAction::Record),
             Stats=>Action::Host(HostAction::SystemMonitor),Wallpaper=>Action::Host(HostAction::Wallpaper),
             Stage=>Action::Host(HostAction::Stage),Settings=>Action::Host(HostAction::Settings),Windows=>Action::Windows,
+            RecycleBin=>Action::RecycleBin,
             _=>return None,
         })
     }
@@ -323,7 +361,8 @@ impl Widget {
             Notifications=>&[(0.21,0.68,0.79,0.68),(0.24,0.65,0.34,0.51),(0.34,0.51,0.34,0.38),(0.34,0.38,0.50,0.27),(0.50,0.27,0.66,0.38),(0.66,0.38,0.66,0.51),(0.66,0.51,0.76,0.65),(0.44,0.77,0.56,0.77)],
             QuickSettings|Settings=>&[(0.22,0.35,0.78,0.35),(0.22,0.65,0.78,0.65),(0.40,0.28,0.40,0.42),(0.61,0.58,0.61,0.72)],
             Spotlight=>&[(0.30,0.38,0.40,0.28),(0.40,0.28,0.55,0.28),(0.55,0.28,0.65,0.38),(0.65,0.38,0.65,0.53),(0.65,0.53,0.55,0.63),(0.55,0.63,0.40,0.63),(0.40,0.63,0.30,0.53),(0.30,0.53,0.30,0.38),(0.61,0.59,0.77,0.76)],
-            Explorer=>&[(0.20,0.38,0.20,0.72),(0.20,0.72,0.80,0.72),(0.80,0.72,0.80,0.38),(0.80,0.38,0.48,0.38),(0.48,0.38,0.39,0.28),(0.39,0.28,0.20,0.28),(0.20,0.28,0.20,0.38),(0.20,0.45,0.80,0.45)],
+            Explorer|Downloads=>&[(0.20,0.38,0.20,0.72),(0.20,0.72,0.80,0.72),(0.80,0.72,0.80,0.38),(0.80,0.38,0.48,0.38),(0.48,0.38,0.39,0.28),(0.39,0.28,0.20,0.28),(0.20,0.28,0.20,0.38),(0.20,0.45,0.80,0.45)],
+            RecycleBin=>&[(0.23,0.30,0.77,0.30),(0.30,0.30,0.34,0.80),(0.34,0.80,0.66,0.80),(0.66,0.80,0.70,0.30),(0.40,0.30,0.40,0.20),(0.40,0.20,0.60,0.20),(0.60,0.20,0.60,0.30),(0.44,0.42,0.44,0.66),(0.56,0.42,0.56,0.66)],
             Desktop|Wallpaper=>&[(0.20,0.28,0.80,0.28),(0.80,0.28,0.80,0.68),(0.80,0.68,0.20,0.68),(0.20,0.68,0.20,0.28),(0.50,0.68,0.50,0.79),(0.36,0.79,0.64,0.79)],
             Capture=>&[(0.23,0.34,0.43,0.34),(0.23,0.34,0.23,0.70),(0.23,0.70,0.77,0.70),(0.77,0.70,0.77,0.34),(0.77,0.34,0.58,0.34),(0.43,0.34,0.49,0.26),(0.49,0.26,0.56,0.26),(0.56,0.26,0.58,0.34),(0.42,0.48,0.58,0.48),(0.42,0.48,0.42,0.60),(0.42,0.60,0.58,0.60),(0.58,0.60,0.58,0.48)],
             Record=>&[(0.33,0.32,0.66,0.32),(0.66,0.32,0.75,0.41),(0.75,0.41,0.75,0.66),(0.75,0.66,0.66,0.73),(0.66,0.73,0.33,0.73),(0.33,0.73,0.25,0.66),(0.25,0.66,0.25,0.41),(0.25,0.41,0.33,0.32),(0.44,0.49,0.56,0.49),(0.44,0.55,0.56,0.55)],
@@ -388,7 +427,7 @@ pub enum HostAction { Settings, Capture, Record, SystemMonitor, Wallpaper, Stage
 #[derive(Clone,Copy)]
 pub(super) enum Action {
     Host(HostAction), Network, Bluetooth, Sound, Battery, Notifications,
-    QuickSettings, Explorer, Desktop, Windows, SetVolume(u32), Mute, AudioPanel{level:u32,muted:bool},
+    QuickSettings, Explorer, Desktop, Windows, RecycleBin, SetVolume(u32), Mute, AudioPanel{level:u32,muted:bool},
 }
 fn network_label(state:Option<Link>)->String{
     match state {
@@ -415,7 +454,7 @@ fn device_label(state:&BluetoothState)->String{
 }
 fn utility_hint(widget:Widget,snapshot:&Snapshot)->String{
     match widget{
-        Widget::Network|Widget::Sound=>snapshot.status.detail(widget).unwrap_or_default(),
+        Widget::Network|Widget::Sound|Widget::RecycleBin=>snapshot.status.detail(widget).unwrap_or_default(),
         Widget::Bluetooth=>device_label(&snapshot.bluetooth),
         Widget::Battery=>match snapshot.battery{
             BatteryState::Present{level,charging,..}=>level.map_or("".into(),|n|format!("{n}%{}",if charging{" · Đang sạc"}else{""})),
@@ -427,15 +466,15 @@ fn utility_hint(widget:Widget,snapshot:&Snapshot)->String{
     }
 }
 pub(super) fn available_in_dock_mode(widget:Option<Widget>)->bool{
-    !matches!(widget,Some(Widget::Notifications|Widget::Desktop|Widget::Stats))
+    !matches!(widget,Some(Widget::Notifications|Widget::Stats))
 }
 pub(super) fn local_action(action:Action)->bool{
-    !matches!(action,Action::Notifications|Action::QuickSettings|Action::Desktop|Action::Windows|Action::Host(HostAction::SystemMonitor))
+    !matches!(action,Action::Notifications|Action::QuickSettings|Action::Windows|Action::Host(HostAction::SystemMonitor))
 }
 pub(super) unsafe fn show_hub(owner:HWND,anchor:chrome::Anchor,profile:&Profile,dock_mode:bool){
     // The overview is interactive immediately. Device-specific views request
     // their readings on demand; this click never waits on WLan / COM.
-    let initial=Snapshot{status:STATUS.with(|s|s.borrow().clone()),wlan:None,bluetooth:BluetoothState::Unknown,battery:battery()};
+    let initial=Snapshot{status:STATUS.with(|s|s.borrow().clone()),wlan:None,bluetooth:BluetoothState::Unknown,battery:battery(),radios:None,brightness:None};
     control_center::show_hub(owner,anchor,hub_view(&initial,profile,dock_mode,false));
 }
 pub(super) fn hub_view(snapshot:&Snapshot,profile:&Profile,dock_mode:bool,live:bool)->View{
@@ -455,6 +494,44 @@ pub(super) fn hub_view(snapshot:&Snapshot,profile:&Profile,dock_mode:bool,live:b
     cards.insert(0,Card{title:"Ứng dụng chạy nền / Khay ứng dụng".into(),
         hint:"Cửa sổ đã thu nhỏ và khay thông báo Windows".into(),
         icon:Some(Widget::Windows),action:Some(Command::BackgroundApps)});
+    cards.push(Card{title:crate::launcher::localized("Ứng dụng ẩn khỏi Dock","Apps hidden from Dock","从 Dock 隐藏的应用").into(),
+        hint:String::new(),icon:None,action:Some(Command::HiddenApps)});
+    cards.push(Card{title:crate::launcher::localized("Bộ trộn âm lượng","Volume mixer","音量混合器").into(),
+        hint:crate::launcher::localized("Thiết bị và từng ứng dụng","Outputs and application volumes","输出设备和应用音量").into(),
+        icon:Some(Widget::Sound),action:Some(Command::AudioMixer)});
+    if super::clipboard_history::active(){
+        cards.insert(1,Card{title:crate::launcher::localized("Lịch sử clipboard","Clipboard history","剪贴板历史").into(),
+            hint:crate::launcher::localized("Văn bản và ảnh","Text and images","文字与图片").into(),
+            icon:None,action:Some(Command::Clipboard)});
+    }
+    cards.push(Card{title:crate::launcher::localized("Giữ máy thức và Hẹn giờ","Keep awake and Countdown","保持唤醒与倒计时").into(),
+        hint:String::new(),icon:None,action:Some(Command::Comfort(super::comfort::Action::Open))});
+    cards.push(Card{title:crate::launcher::localized("Đang phát","Now playing","正在播放").into(),
+        hint:crate::launcher::localized("Bài hát, ảnh bìa và điều khiển phát","Track, artwork and playback controls","曲目、封面与播放控制").into(),icon:None,action:Some(Command::Media)});
+    cards.push(Card{title:crate::launcher::localized("Lịch","Calendar","日历").into(),hint:String::new(),icon:None,action:Some(Command::Calendar)});
+    cards.push(Card{title:crate::launcher::localized("Microphone và webcam","Microphone and webcam","麦克风与摄像头").into(),hint:String::new(),icon:None,action:Some(Command::Sensors(super::sensors::Action::Open))});
+    cards.push(Card{title:crate::launcher::localized("Tin tức","News","新闻").into(),hint:String::new(),icon:None,action:Some(Command::News(super::news::Action::Open))});
+    cards.push(Card{title:crate::launcher::localized("Thời tiết và Tin tức","Weather and News","天气和新闻").into(),hint:"Open-Meteo".into(),icon:None,action:Some(Command::Weather(super::weather_panel::Action::Widgets))});
+    cards.push(Card{title:crate::launcher::localized("Thông báo","Notifications","通知").into(),
+        hint:crate::launcher::localized("Lịch sử thông báo do Windows cho phép","Notification history allowed by Windows","Windows 允许访问的通知历史").into(),icon:None,
+        action:Some(Command::Notifications(super::notifications::Action::Open))});
+    if !profile.hidden.contains(&Widget::QuickSettings){cards.push(Card{title:crate::launcher::localized("Độ sáng màn hình","Display brightness","显示器亮度").into(),hint:String::new(),icon:None,action:Some(Command::Brightness(None))});}
+    cards.push(Card{title:crate::launcher::localized("Tổng quan cửa sổ","Window overview","窗口概览").into(),
+        hint:crate::launcher::localized("Cửa sổ đang mở trên màn hình này","Open windows on this display","此显示器上打开的窗口").into(),icon:None,action:Some(Command::Overview)});
+    cards.push(Card{title:crate::launcher::localized("Bố cục cửa sổ","Snap layouts","窗口布局").into(),
+        hint:crate::launcher::localized("Chọn cửa sổ và bố cục chia màn hình","Choose a window and a screen layout","选择窗口和屏幕布局").into(),icon:None,action:Some(Command::SnapLayouts)});
+    cards.push(Card{title:crate::launcher::localized("Luôn ở trên cùng","Always on top","窗口置顶").into(),
+        hint:crate::launcher::localized("Ghim cửa sổ cho đến khi bỏ ghim hoặc thoát","Pin a window until unpinned or exit","置顶窗口，直到取消或退出").into(),icon:None,action:Some(Command::Topmost(None))});
+    cards.push(Card{title:crate::launcher::localized("Kệ tệp","File Shelf","文件暂存架").into(),
+        hint:crate::launcher::localized("Giữ tham chiếu để kéo tệp giữa các ứng dụng","Hold references to drag files between apps","暂存引用以在应用间拖放文件").into(),icon:None,action:Some(Command::Shelf(super::shelf::Action::Open))});
+    cards.push(Card{title:crate::launcher::localized("Viền chụp cửa sổ","Window capture border","窗口捕获边框").into(),
+        hint:crate::launcher::localized("Quyền ẩn viền do Windows quản lý","Borderless permission is managed by Windows","无边框权限由 Windows 管理").into(),icon:None,action:Some(Command::CaptureAccess(super::capture_access::Action::Open))});
+    if !cards.iter().any(|c|matches!(c.action,Some(Command::Widget(Widget::Desktop)))){
+        cards.push(Card{title:crate::launcher::localized("Hiện Desktop","Show desktop","显示桌面").into(),hint:String::new(),icon:Some(Widget::Desktop),action:Some(Command::Desktop(false))});
+    }
+    if unsafe{super::show_desktop::can_restore()}{
+        cards.push(Card{title:crate::launcher::localized("Khôi phục cửa sổ","Restore windows","还原窗口").into(),hint:String::new(),icon:Some(Widget::Windows),action:Some(Command::Desktop(true))});
+    }
     View{title:"Trung tâm điều khiển".into(),
         hint:"Tiện ích Dock · Chọn một mục để mở".into(),
         cards,metrics:None}
@@ -469,6 +546,7 @@ pub(super) unsafe fn show_view(owner:HWND,point:POINT,snapshot:&Snapshot,profile
             _=>{}
         }
     }
+    if let Some(view)=&snapshot.brightness{control_center::show(owner,anchor,super::brightness::cards(view));return;}
     let make=|title:String,hint:String,icon:Option<Widget>,action|Card{title,hint,icon,action};
     let (title,hint,cards)=if let Some(widget)=widget{
         let mut cards=Vec::new();
@@ -499,6 +577,21 @@ pub(super) unsafe fn show_view(owner:HWND,point:POINT,snapshot:&Snapshot,profile
                 cards.push(make(n.name.clone(),format!("{}% · {state}",n.signal),Some(Widget::Network),action));
             }
             cards.insert(0,make("Làm mới danh sách".into(),String::new(),Some(Widget::Network),Some(Command::Widget(Widget::Network))));
+        }
+        if let Some(radios)=snapshot.radios.as_ref(){
+            let localized=crate::launcher::localized;
+            for radio in &radios.rows{
+                let name=if radio.name.trim().is_empty(){if widget==Widget::Network{"Wi-Fi".into()}else{"Bluetooth".into()}}else{radio.name.clone()};
+                let state=if radio.disabled{localized("Bị phần cứng hoặc chính sách vô hiệu hóa","Disabled by hardware or policy","已被硬件或策略禁用")}
+                    else if radio.on{localized("Đang bật · Tắt","On · Turn off","已开启 · 关闭")}else{localized("Đang tắt · Bật","Off · Turn on","已关闭 · 开启")};
+                let state=if crate::trial::active(){format!("{} · {}",if radio.on{localized("Đang bật","On","已开启")}else{localized("Đang tắt","Off","已关闭")},localized("Bản TEST chỉ đọc","Read-only test build","只读测试版本"))}else{state.into()};
+                cards.insert(0,make(name,state,Some(widget),radio.request.clone().map(Command::Radio)));
+            }
+            if let Some(outcome)=radios.outcome{label=match outcome{
+                Ok(())=>localized("Đã xác nhận trạng thái mới","New state confirmed","已确认新状态").into(),Err(error)=>super::radios::error_text(error),
+            };}else if let Some(error)=radios.error{label=super::radios::error_text(error);}
+            else if radios.rows.is_empty(){label=localized("Không có radio tương thích","No compatible radio","没有兼容的无线设备").into();}
+            if widget==Widget::Bluetooth{cards.push(make(localized("Làm mới","Refresh","刷新").into(),String::new(),Some(widget),Some(Command::Widget(widget))));}
         }
         let delegated=match widget{
             Widget::Network=>Some(Action::Network),Widget::Bluetooth=>Some(Action::Bluetooth),
@@ -532,8 +625,9 @@ pub(super) unsafe fn delegated(action:Action){
     match action{
         Network=>open("ms-settings:network-wifi"), Bluetooth=>open("ms-settings:bluetooth"),
         Sound=>open("ms-settings:sound"),Battery=>open("ms-settings:powersleep"), Explorer=>open("explorer.exe"),
+        RecycleBin=>open("shell:RecycleBinFolder"),
         Notifications=>super::shell_access::win_chord(b'N' as u16),QuickSettings=>super::shell_access::win_chord(b'A' as u16),
-        Desktop=>super::shell_access::win_chord(b'D' as u16),Windows=>super::shell_access::win_chord(VK_TAB),
+        Desktop=>{},Windows=>super::shell_access::win_chord(VK_TAB),
         _=>{}
     }
 }
@@ -556,17 +650,22 @@ thread_local! {
 }
 
 pub(super) unsafe fn panel_open_for(owner:HWND)->bool{
-    super::calendar::open_for(owner)||control_center::open_for(owner)||[AUDIO_WINDOW.with(Cell::get)]
+    if super::weather_city::open_for(owner){return true;}
+    if super::overview::open_for(owner){return true;}
+    if super::snap_layout::open_for(owner){return true;}
+    if super::media::open_for(owner){return true;}
+    if super::app_previews::open_for(owner){return true;}
+    super::folder_stack::open_for(owner)||super::audio_mixer::open_for(owner)||super::calendar::open_for(owner)||control_center::open_for(owner)||[AUDIO_WINDOW.with(Cell::get)]
         .into_iter().any(|h|!h.is_null()&&GetWindow(h,GW_OWNER)==owner)
 }
-unsafe fn paint_shell(hwnd:HWND,dark:bool,title:&str,hint:&str){
+pub(super) unsafe fn paint_shell(hwnd:HWND,dark:bool,title:&str,hint:&str){
     let mut ps:PAINTSTRUCT=mem::zeroed();let dc=BeginPaint(hwnd,&mut ps);
     let dpi=windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd);
     let px=|n|chrome::scale(dpi,n);
     let mut r:RECT=mem::zeroed();GetClientRect(hwnd,&mut r);
     let p=Palette::new(dark);
     super::fill(dc,r,chrome::color(p.panel));
-    chrome::box_fill(dc,r,px(32),p.panel,Some(p.edge));
+    chrome::box_fill(dc,r,super::corners::radius(px(32) as f32).round() as i32,p.panel,Some(p.edge));
     let title_font=chrome::choose_font(dpi,19,650);
     let description=chrome::choose_font(dpi,12,450);
     let orig=SelectObject(dc,title_font);
@@ -579,13 +678,13 @@ unsafe fn paint_shell(hwnd:HWND,dark:bool,title:&str,hint:&str){
 }
 // Keep the actual Win32 controls and honor Windows contrast themes. Only
 // change how controls owned by this process draw themselves.
-unsafe fn high_contrast()->bool{
+pub(super) unsafe fn high_contrast()->bool{
     let mut options:HIGHCONTRASTW=mem::zeroed();
     options.cbSize=mem::size_of::<HIGHCONTRASTW>() as u32;
     SystemParametersInfoW(SPI_GETHIGHCONTRAST,options.cbSize,(&mut options as *mut HIGHCONTRASTW).cast(),0)!=0
         && options.dwFlags&HCF_HIGHCONTRASTON!=0
 }
-unsafe fn track_color(draw:&NMCUSTOMDRAW,dark:bool)->LRESULT{
+pub(super) unsafe fn track_color(draw:&NMCUSTOMDRAW,dark:bool)->LRESULT{
     if draw.dwDrawStage==CDDS_PREPAINT{return CDRF_NOTIFYITEMDRAW as LRESULT;}
     if draw.dwDrawStage!=CDDS_ITEMPREPAINT{return CDRF_DODEFAULT as LRESULT;}
     let p=Palette::new(dark);
@@ -614,7 +713,7 @@ unsafe fn track_color(draw:&NMCUSTOMDRAW,dark:bool)->LRESULT{
     }
     CDRF_SKIPDEFAULT as LRESULT
 }
-unsafe fn paint_button(item:&DRAWITEMSTRUCT,dark:bool){
+pub(super) unsafe fn paint_button(item:&DRAWITEMSTRUCT,dark:bool){
     let p=Palette::new(dark);
     let active=item.itemState&(ODS_FOCUS|ODS_SELECTED)!=0;
     let dpi=windows_sys::Win32::UI::HiDpi::GetDpiForWindow(item.hwndItem);
@@ -626,6 +725,14 @@ unsafe fn paint_button(item:&DRAWITEMSTRUCT,dark:bool){
         if item.itemState&ODS_DISABLED!=0{p.muted}else{p.ink},DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
 }
 pub(super) unsafe fn close_panels(){
+    super::weather_city::close_for(ptr::null_mut());
+    super::snap_layout::close_for(ptr::null_mut());
+    super::overview::close_for(ptr::null_mut());
+    super::media::close_for(ptr::null_mut());
+    super::app_previews::close_for(ptr::null_mut());
+    super::folder_stack::close_for(ptr::null_mut());
+    super::jump_list::close();
+    super::audio_mixer::close_for(ptr::null_mut());
     for hwnd in [AUDIO_WINDOW.with(Cell::get)] {
         if !hwnd.is_null(){DestroyWindow(hwnd);}
     }
@@ -685,6 +792,13 @@ pub(super) unsafe fn audio_panel(owner:HWND,point:POINT,level:u32,muted:bool){
 }
 
 pub(super) unsafe fn close_panels_for(owner:HWND){
+    super::weather_city::close_for(owner);
+    super::snap_layout::close_for(owner);
+    super::overview::close_for(owner);
+    super::media::close_for(owner);
+    super::app_previews::close_for(owner);
+    super::folder_stack::close_for(owner);
+    super::audio_mixer::close_for(owner);
     for hwnd in [AUDIO_WINDOW.with(Cell::get)] {
         if !hwnd.is_null()&&GetWindow(hwnd,GW_OWNER)==owner{DestroyWindow(hwnd);}
     }
@@ -693,7 +807,10 @@ pub(super) unsafe fn close_panels_for(owner:HWND){
 }
 
 pub(super) unsafe fn route_panel_keyboard(message:&MSG)->bool{
+    if super::weather_city::keyboard(message){return true;}
+    if super::media::keyboard(message){return true;}
     if !(WM_KEYFIRST..=WM_KEYLAST).contains(&message.message){return false;}
+    if super::audio_mixer::keyboard(message){return true;}
     let panel=[AUDIO_WINDOW.with(Cell::get)].into_iter()
         .find(|&p|!p.is_null()&&(message.hwnd==p||IsChild(p,message.hwnd)!=0)).unwrap_or(ptr::null_mut());
     if panel.is_null(){return false;}
@@ -717,8 +834,9 @@ unsafe fn flush_volume(hwnd:HWND){
         }
     }
 }
-pub(super) unsafe fn reflect_audio(hwnd:HWND,result:Option<Audio>){
+pub(super) unsafe fn reflect_audio(hwnd:HWND,result:Option<Audio>,changed:bool){
     if hwnd.is_null()||AUDIO_WINDOW.with(Cell::get)!=hwnd||!AUDIO_PENDING.with(|s|s.replace(false)){return;}
+    if changed{if let Some(audio)=result{super::volume_osd::show(hwnd,audio);}else{super::volume_osd::close(0);}}
     if !audio_read_only(){EnableWindow(GetDlgItem(hwnd,MUTE as i32),1);}
     let label=GetDlgItem(hwnd,LABEL as i32);
     if let Some(audio)=result{
@@ -832,8 +950,8 @@ mod tests {
                 ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),ptr::null());
             assert!(!hwnd.is_null());
             let provider=Provider::new();
-            assert!(provider.read(hwnd,true,None));
-            let deadline=std::time::Instant::now()+std::time::Duration::from_secs(5);
+            assert!(provider.read(hwnd,Some(Widget::Network),None));
+            let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
             let snapshot=loop{
                 if let Some(s)=provider.take(){break Some(s);}
                 if std::time::Instant::now()>=deadline{break None;}

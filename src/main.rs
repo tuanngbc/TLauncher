@@ -37,9 +37,11 @@ mod themes {
 }
 mod wgl;
 mod widget;
+mod weather;
 mod system_monitor;
 mod presentation;
 mod gpu_present;
+mod shell_gpu;
 mod config_store;
 mod trial;
 mod startup;
@@ -555,29 +557,12 @@ fn live_weather_amount(env: &Environment, live: Option<LiveWeather>) -> Option<f
     Some(w.storm.max(w.snow).max(w.rain).max(w.cloud * 0.42).clamp(0.0, 1.0))
 }
 
-fn fetch_live_weather(env: &Environment, target: Arc<StdMutex<Option<LiveWeather>>>) {
-    let Some(loc) = env.location.as_ref() else { return };
-    let Some(lat) = loc.get("latitude").and_then(|v| v.as_f64()) else { return };
-    let Some(lon) = loc.get("longitude").and_then(|v| v.as_f64()) else { return };
-    std::thread::spawn(move || {
-        let url = format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&timezone=auto&current=precipitation,rain,showers,snowfall,weather_code,cloud_cover,wind_speed_10m");
-        let Ok(resp) = reqwest::blocking::get(url) else { log!("Thời tiết live: không kết nối được Open-Meteo"); return };
-        let Ok(root) = resp.json::<serde_json::Value>() else { log!("Thời tiết live: dữ liệu JSON không hợp lệ"); return };
-        let Some(c) = root.get("current") else { log!("Thời tiết live: thiếu current"); return };
-        let n = |k: &str| c.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        let code = c.get("weather_code").and_then(|v| v.as_i64()).unwrap_or(0);
-        let sample = LiveWeather {
-            cloud: (n("cloud_cover") / 100.0).clamp(0.0, 1.0),
-            rain: ((n("precipitation") + n("rain") + n("showers")) / 4.0).clamp(0.0, 1.0),
-            snow: (n("snowfall") / 3.0).clamp(0.0, 1.0),
-            storm: if code >= 95 { 1.0 } else { 0.0 },
-            wind: (n("wind_speed_10m") / 70.0).clamp(0.0, 1.0),
-        };
-        if let Ok(mut slot) = target.lock() { *slot = Some(sample); }
-        log!("Thời tiết live: đã cập nhật lat={lat:.4}, lon={lon:.4}, code={code}");
-    });
+fn configure_shared_weather(env:&Environment){
+    weather::configure(env.location.as_ref().and_then(weather::Location::read));
 }
-
+fn fetch_live_weather(env:&Environment){
+    configure_shared_weather(env);weather::request(false);
+}
 #[repr(C)]
 struct LocalSystemTime {
     year: u16, month: u16, _dow: u16, day: u16,
@@ -942,6 +927,7 @@ fn web_init(app: &App) -> serde_json::Value {
     init["spotlight"]=serde_json::json!(&app.cfg.spotlight);
     init["motion"]=app.cfg.motion.json();
     init["motionDiagnostics"]=dock::motion_diagnostics(); init["motionScaleExperiment"]=dock::motion::scale_experiment_available().into();
+    init["motionGenieAvailable"]=(dock::motion::scale_experiment_available() && cfg!(target_env="msvc")).into();
     init["spotlightGuideSeen"]=serde_json::json!(app.cfg.spotlight_guide_seen);
     app.dock_taskbar.add_fields(&mut init);
     init["dockWinKeyStatus"]=serde_json::json!(app.dock_win_key_status);
@@ -1065,7 +1051,6 @@ struct App {
     headless: bool,
     interactions_enabled: bool,
     boost_until: f64,
-    live_weather: Arc<StdMutex<Option<LiveWeather>>>,
     weather_fetch_at: f64,
     environment_update_at: f64,
     widget: Option<widget::Widget>,
@@ -1088,6 +1073,10 @@ struct App {
 impl App {
     fn configure_dock(&mut self) {
         self.cfg.dock.appearance.reduced_motion=false;
+        if dock::corners::configure(self.cfg.dock.appearance.corners){
+            launcher::corners_changed();web::corners_changed();
+            if let Some(hwnd)=settings::hwnd(){unsafe{dock::corners::apply_dwm(hwnd);}}
+        }
         if app_icons::set(&self.cfg.dock.app_icons){launcher::start::icons_changed();}
         launcher::dock_pins(&self.cfg.dock.pinned);
         self.dock_error=None;
@@ -1333,7 +1322,7 @@ impl App {
     fn maybe_fetch_live_weather(&mut self, now: f64) {
         if self.environment.source != "live" || self.environment.location.is_none() || now < self.weather_fetch_at { return; }
         self.weather_fetch_at = now + 900_000.0;
-        fetch_live_weather(&self.environment, self.live_weather.clone());
+        fetch_live_weather(&self.environment);
     }
 
     fn seed(&self) -> i32 {
@@ -1934,7 +1923,7 @@ impl App {
             let shared=self.shared.as_mut().unwrap();
             shared.day_phase=self.environment.day_phase();
             shared.sun=self.environment.sun();
-            let live=self.live_weather.lock().ok().and_then(|g|*g);
+            let live=weather::current().map(|r|LiveWeather{cloud:r.cloud,rain:r.rain,snow:r.snow,storm:if r.code>=95{1.0}else{0.0},wind:(r.wind as f32/70.0).clamp(0.0,1.0)});
             shared.weather=live_weather_amount(&self.environment,live).unwrap_or_else(||self.environment.weather_amount(now));
             self.environment_update_at=now+1000.0;
         }
@@ -2440,6 +2429,7 @@ fn main() {
     let interval = 1000.0 / fps.max(1.0);
     let mut cfg = load_config(arg_value(&args, "--theme"));
     dock::motion::configure(cfg.motion);
+    dock::corners::configure(cfg.dock.appearance.corners);
     launcher::spotlight_locale(&lang_eff(&cfg.lang).0);
     if let Some(mode) = arg_value(&args, "--mode") {
         if matches!(mode.as_str(), "mirror" | "independent" | "panorama") {
@@ -2546,7 +2536,6 @@ fn main() {
         headless,
         interactions_enabled,
         boost_until: 0.0,
-        live_weather: Arc::new(StdMutex::new(None)),
         weather_fetch_at: 0.0,
         environment_update_at: 0.0,
         widget: None,
@@ -2565,6 +2554,7 @@ fn main() {
         legacy_panorama_post:args.iter().any(|a|a=="--legacy-panorama-post"),
     };
     log!("Cách hiển thị: {}", if app.prefer_gpu {"GPU trực tiếp (GDI dự phòng)"} else if app.gdi { "GDI" } else { "OpenGL SwapBuffers" });
+    configure_shared_weather(&app.environment);
     let autostart = !saver && !headless && args.iter().any(|arg| arg == "--autostart");
     if !saver && !headless {
         // Publish Dock and Stage before waiting on Explorer or initializing GL.
@@ -2771,6 +2761,16 @@ fn main() {
         if let Some(edit)=launcher::take_dock_edit(){edit.apply(&mut app.cfg.dock);dock_edited=true;}
         for event in dock_events {match event {
             dock::Event::Edit(edit)=>{edit.apply(&mut app.cfg.dock);dock_edited=true;}
+            dock::Event::WeatherLocation(location)=>{
+                if weather::Location::read(&location).is_some(){
+                    app.cfg.environment.location=Some(location);
+                    app.environment=app.cfg.environment.clone();
+                    app.weather_fetch_at=0.0;app.environment_update_at=0.0;
+                    configure_shared_weather(&app.environment);
+                    save_config(&app.cfg);settings::sync(&app.settings_state());
+                    web::post(&web_init(&app).to_string());
+                }
+            }
             dock::Event::Utility(action)=>{
                 use dock::HostAction::*;
                 let command=match action {
@@ -2981,7 +2981,7 @@ fn main() {
                     app.environment = app.cfg.environment.clone();
                     app.weather_fetch_at = 0.0;
                     app.environment_update_at = 0.0;
-                    if let Ok(mut live) = app.live_weather.lock() { *live = None; }
+                    configure_shared_weather(&app.environment);
                     log!("Môi trường: time={}, weather={}, preset={}, source={}", app.environment.time_enabled, app.environment.weather_enabled, app.environment.preset, app.environment.source);
                     web::post(&web_init(&app).to_string());
                     web_changed = true;
@@ -2990,15 +2990,12 @@ fn main() {
                     let query = s_("query");
                     if query.trim().len() < 2 { web::post(&serde_json::json!({"t":"geocodeResults","results":[]}).to_string()); continue; }
                     let language = s_("language");
-                    let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=6&language={}&format=json", urlencoding::encode(query.trim()), if language == "vi" || language == "zh" { language } else { "en".to_string() });
-                    match reqwest::blocking::get(url).and_then(|r| r.json::<serde_json::Value>().map_err(Into::into)) {
-                        Ok(root) => {
-                            let results = root.get("results").cloned().unwrap_or_else(|| serde_json::json!([]));
+                    match weather::geocode(&query,&language) {
+                        Ok(results) => {
                             web::post(&serde_json::json!({"t":"geocodeResults","results":results}).to_string());
                         }
-                        Err(e) => {
-                            log!("Tìm vị trí thời tiết lỗi: {e}");
-                            web::post(&serde_json::json!({"t":"geocodeResults","error":e.to_string()}).to_string());
+                        Err(()) => {
+                            web::post(&serde_json::json!({"t":"geocodeResults","error":"Location search unavailable"}).to_string());
                         }
                     }
                 }
@@ -3184,7 +3181,7 @@ fn main() {
                     web_changed=true;
                 }
                 "motionPreferences" => {
-                    let mut next=dock::motion::Settings::from_json(&m["value"]); next.scale_windows &= dock::motion::scale_experiment_available();
+                    let next=dock::motion::Settings::from_json(&m["value"]);
                     if next!=app.cfg.motion{
                         let policy_changed=next.enabled!=app.cfg.motion.enabled||next.respect_system!=app.cfg.motion.respect_system;
                         app.cfg.motion=next;
@@ -3221,7 +3218,7 @@ fn main() {
                 "dock" => {
                     // Partial UI patch must preserve pins/unknown monitor settings.
                     let mut value=app.cfg.dock.json();
-                    for key in ["enabled","stageEnabled","allWindows","nativeShellButtons","startShortcut","winKeyStart","stageSide","dockDisplay","stageDisplay","appearance"] {
+                    for key in ["enabled","stageEnabled","stagePeek","stagePeekDelay","clipboardHistory","clipboardHistoryLimit","allWindows","nativeShellButtons","startShortcut","winKeyStart","shellContextMenu","altTabOverview","volumeKeys","snapLayouts","alwaysOnTop","jellyDrag","stageSide","dockDisplay","stageDisplay","appearance"] {
                         if let Some(v)=m.get(key){value[key]=v.clone();}
                     }
                     app.cfg.dock=dock::Options::from_json(&value);app.configure_dock();web_changed=true;
@@ -3705,7 +3702,11 @@ fn main() {
         // Rounding down left a sub-millisecond busy loop before every frame.
         let next_startup = wallpaper_retry.unwrap_or(f64::INFINITY).min(autostart_check_at.unwrap_or(f64::INFINITY)).min(spotlight_warm_at.unwrap_or(f64::INFINITY));
         let wait = (next_frame.min(next_icons).min(next_fg).min(next_startup) - app.now()).ceil().clamp(1.0,500.0) as u32;
-        unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT) };
+        let spotlight_clock=launcher::spotlight_frame_clock();
+        let count=u32::from(!spotlight_clock.is_null());
+        let wake=unsafe{MsgWaitForMultipleObjects(count,if count==0{std::ptr::null()}else{&spotlight_clock},0,wait,QS_ALLINPUT)};
+        if count==1&&wake==WAIT_OBJECT_0{launcher::spotlight_frame_wake();}
+        else if count==1&&wake==WAIT_FAILED{launcher::spotlight_frame_failed();}
     }
 
     if precise_timer {unsafe {timeEndPeriod(1);}}

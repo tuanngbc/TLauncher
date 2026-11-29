@@ -153,6 +153,7 @@
         <label><span data-i18n="spotlightGlassBlur">Độ mờ nền kính</span><input id="spotlightGlassBlur" type="range" min="24" max="64" step="2" value="48"></label>
         <label><span data-i18n="spotlightNames">Hiện tên ứng dụng</span><input id="spotlightNames" type="checkbox" checked></label>
         <label><span data-i18n="spotlightFavorites">Ưu tiên yêu thích</span><input id="spotlightFavorites" type="checkbox" checked></label>
+        <label><span data-i18n="spotlightEdgeWave">Sóng ánh sáng khi mở Spotlight</span><input id="spotlightEdgeWave" type="checkbox"></label>
       </div>
       <p class="launcher-note" data-i18n="spotlightAcrylicNote">Nền kính lấy mẫu và làm mờ một lần khi mở Spotlight. Khi Windows tắt độ trong suốt, sử dụng nền theo màu giao diện. Phím Spotlight vẫn mở chế độ thu gọn.</p>
       <div class="actions"><button type="button" id="spotlightHidden" data-i18n="spotlightHidden">Mục đã ẩn</button><button type="button" id="spotlightRefresh" data-i18n="spotlightRefresh">Làm mới thư viện</button><button type="button" id="spotlightReset" data-i18n="spotlightReset">Đặt lại bố cục</button><button type="button" id="spotlightGuide" data-i18n="spotlightGuide">Hướng dẫn Spotlight</button></div>
@@ -192,6 +193,18 @@
     <label class="setting-row switch-row"><b data-i18n="dockWallpaper">Hình nền động</b><input type="checkbox" id="dockWallpaperEnabled" role="switch"><i class="switch" aria-hidden="true"></i></label>
     <label class="setting-row switch-row"><b data-i18n="dockEnabled">Bật Dock</b><input type="checkbox" id="dockEnabled" role="switch"><i class="switch" aria-hidden="true"></i></label>
     <label class="setting-row switch-row"><b data-i18n="dockStageEnabled">Bật thanh Stage Manager</b><input type="checkbox" id="dockStageEnabled" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <label class="setting-row switch-row"><b data-i18n="shellContextMenu">Menu chuột phải Desktop và Explorer</b><input type="checkbox" id="shellContextMenu" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="shellContextMenuHint">Dùng menu hệ thống kiểu FluidWin khi bật Dock. Giữ Shift khi nhấp chuột phải để dùng menu Windows.</p>
+    <label class="setting-row switch-row"><b data-i18n="altTabOverview">Tổng quan cửa sổ bằng Alt+Tab</b><input type="checkbox" id="altTabOverview" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="altTabOverviewHint">Hiện cửa sổ đang mở trên màn hình hiện tại. Nhả Alt để chọn, Esc để hủy.</p>
+    <label class="setting-row switch-row"><b data-i18n="volumeKeys">Hiển thị âm lượng FluidWin bằng phím âm lượng</b><input type="checkbox" id="volumeKeys" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="volumeKeysHint">Khi Dock bật, dùng phím tăng, giảm và tắt tiếng để điều chỉnh âm lượng cùng bảng thông báo kính.</p>
+    <label class="setting-row switch-row"><b data-i18n="snapLayouts">Bố cục FluidWin bằng phím Windows</b><input type="checkbox" id="snapLayouts" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="snapLayoutsHint">Win+Z mở bố cục; Win+Trái/Phải chia màn hình; Win+Lên phóng to, Win+Xuống khôi phục cửa sổ đang phóng to. Trong bảng: Tab hoặc mũi tên để chọn, Enter để áp dụng, Esc để hủy.</p>
+    <label class="setting-row switch-row"><b data-i18n="alwaysOnTop">Phím tắt Luôn ở trên cùng</b><input type="checkbox" id="alwaysOnTop" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="alwaysOnTopHint">Ctrl+Win+T ghim hoặc bỏ ghim cửa sổ đang dùng. Các cửa sổ do TLauncher ghim được khôi phục khi khóa phiên hoặc thoát.</p>
+    <label class="setting-row switch-row"><b data-i18n="jellyDrag">Hiệu ứng Jelly khi kéo cửa sổ</b><input type="checkbox" id="jellyDrag" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <p class="monitor-detail" data-i18n="jellyDragHint">Dùng nội dung sống khi kéo cửa sổ thường. Cửa sổ không tương thích tiếp tục dùng Windows.</p>
     <p id="dockRuntimeStatus" class="monitor-detail" role="status" aria-live="polite"></p>
   </section>
   <section class="setting-card">
@@ -217,6 +230,7 @@
       <option value="primary" data-i18n="dockDisplayPrimary">Chỉ màn hình chính</option>
       <option value="selected" data-i18n="dockDisplaySelected">Một màn hình đã chọn</option>
       <option value="custom" data-i18n="dockDisplayCustom">Tự chọn nhiều màn hình</option>
+      <option value="follow" data-i18n="dockDisplayFollow">Theo chuột ở cạnh màn hình</option>
     </select></label>
     <div id="dockDisplayChoices" class="dock-display-choices"></div>
   </section>
@@ -229,9 +243,10 @@
     <label class="setting-row"><b data-i18n="dockTransparency">Độ trong suốt</b><span><input id="dockLook_transparency" type="range" min="4" max="74" value="36"> <output id="dockValue_transparency">36</output></span></label>
     <label class="setting-row"><b data-i18n="dockMagnification">Phóng đại khi rê chuột</b><span><input id="dockLook_magnification" type="range" min="0" max="55" value="38"> <output id="dockValue_magnification">38</output></span></label>
     <label class="setting-row"><b data-i18n="dockPosition">Cạnh màn hình</b><select id="dockLook_position">
-      <option value="bottom" data-i18n="dockBottom">Bên dưới</option><option value="left" data-i18n="dockLeft">Bên trái</option><option value="right" data-i18n="dockRight">Bên phải</option>
+      <option value="bottom" data-i18n="dockBottom">Bên dưới</option><option value="top" data-i18n="dockTop">Bên trên</option><option value="left" data-i18n="dockLeft">Bên trái</option><option value="right" data-i18n="dockRight">Bên phải</option>
     </select></label>
     <label class="setting-row"><b>Màu Dock</b><select id="dockLook_theme"><option value="auto" data-i18n="appearanceSystem">Theo hệ thống</option><option value="light" data-i18n="launcherLight">Sáng</option><option value="dark" data-i18n="launcherDark">Tối</option></select></label>
+    <label class="setting-row"><div><b data-i18n="ownCorners">Kiểu góc TLauncher</b><small data-i18n="ownCornersHint">Áp dụng cho Dock, menu và cửa sổ TLauncher.</small></div><select id="dockLook_corners"><option value="rounded" data-i18n="cornersRounded">Bo tròn</option><option value="small" data-i18n="cornersSmall">Bo nhẹ</option><option value="square" data-i18n="cornersSquare">Vuông</option></select></label>
     <label class="setting-row switch-row"><b data-i18n="dockAutoHide">Ẩn Dock khi cửa sổ phóng tối đa</b><input type="checkbox" id="dockLook_autoHide" role="switch"><i class="switch" aria-hidden="true"></i></label>
     <p class="monitor-detail" data-i18n="dockAlphaHint">Điều chỉnh mức trong suốt của lớp kính trên Dock.</p>
     <button class="ghost-btn" id="dockLookReset" type="button" data-i18n="dockLookReset">Khôi phục kiểu hiển thị Dock</button>
@@ -247,6 +262,10 @@
   </section>
   </div>
   <div id="dockGroup-stage" role="tabpanel" aria-labelledby="dockTab-stage" hidden>
+  <section class="setting-card">
+    <label class="setting-row switch-row"><b data-i18n="stagePeek">Xem trước cửa sổ khi rê lên thẻ Stage</b><input type="checkbox" id="stagePeek" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <label class="setting-row"><b data-i18n="stagePeekDelay">Độ trễ xem trước Stage (ms)</b><span><input type="range" id="stagePeekDelay" min="150" max="1200" step="50" value="350"><output id="stagePeekDelayValue">350</output></span></label>
+  </section>
   <section class="setting-card dock-placement">
     <h3>Stage Manager</h3><p class="dock-section-copy">Chọn cách các thẻ cửa sổ và nhóm xuất hiện trên từng màn hình.</p>
     <label class="setting-row"><b data-i18n="dockDisplayTarget">Màn hình hiển thị</b><select id="stageDisplayMode">
@@ -280,6 +299,10 @@
   </section>
   </div>
   <div id="dockGroup-utilities" role="tabpanel" aria-labelledby="dockTab-utilities" hidden>
+  <section class="setting-card">
+    <label class="setting-row switch-row"><span><b data-i18n="clipboardHistory">Lịch sử clipboard</b><small data-i18n="clipboardHistoryHint">Lưu tạm văn bản và ảnh trong bộ nhớ để dùng trong Trung tâm điều khiển.</small></span><input type="checkbox" id="clipboardHistory" role="switch"><i class="switch" aria-hidden="true"></i></label>
+    <label class="setting-row"><b data-i18n="clipboardHistoryLimit">Số mục clipboard tối đa</b><span><input type="range" id="clipboardHistoryLimit" min="5" max="40" step="1" value="20"><output id="clipboardHistoryLimitValue">20</output></span></label>
+  </section>
   <section class="setting-card dock-placement">
     <h3 data-i18n="utilityTitle">Tiện ích Dock</h3>
     <p class="dock-section-copy" data-i18n="dockGroupUtilitiesHint">Chọn tiện ích và chỉ số hiển thị trên từng màn hình.</p>
@@ -346,7 +369,7 @@
       <label class="setting-row switch-row"><span><b data-i18n="motionEnabled">Bật hiệu ứng chuyển động</b><small data-i18n="motionHint">Áp dụng cho Spotlight, Start, Dock, Stage và các bảng tiện ích.</small></span><input type="checkbox" id="motionEnabled" role="switch" checked><i class="switch" aria-hidden="true"></i></label>
       <label class="setting-row"><b data-i18n="motionSpeed">Tốc độ chuyển động</b><span><input type="range" id="motionSpeed" min="0.25" max="2" step="0.05" value="0.70"><output id="motionSpeedLabel">0.70x</output></span></label>
       <label class="setting-row switch-row"><span><b data-i18n="motionRespect">Tôn trọng giảm chuyển động của Windows</b><small data-i18n="motionRespectHint">Tắt hiệu ứng nếu Windows tắt animation trong Accessibility.</small></span><input type="checkbox" id="motionRespect" role="switch" checked><i class="switch" aria-hidden="true"></i></label>
-      <label class="setting-row"><span><b data-i18n="motionWindowEffect">Hiệu ứng thu nhỏ và phục hồi cửa sổ</b><small data-i18n="motionWindowEffectHint">Bản phát hành sử dụng hiệu ứng cửa sổ mặc định của Windows.</small></span><select id="motionWindowEffect"><option value="windows" data-i18n="motionWindowWindows">Windows mặc định</option><option id="motionScaleOption" value="scale" data-i18n="motionWindowScale" hidden disabled>Scale Effect (thử nghiệm)</option></select></label>
+      <label class="setting-row"><span><b data-i18n="motionWindowEffect">Hiệu ứng thu nhỏ và phục hồi cửa sổ</b><small data-i18n="motionWindowEffectHint">Khi không thể chạy hiệu ứng tùy chọn, TLauncher dùng hiệu ứng Windows.</small></span><select id="motionWindowEffect"><option value="windows" data-i18n="motionWindowWindows">Windows mặc định</option><option id="motionScaleOption" value="scale" data-i18n="motionWindowScale" hidden disabled>Scale Effect (thử nghiệm)</option><option id="motionGenieOption" value="genie" data-i18n="motionWindowGenie" hidden disabled>Genie (thử nghiệm)</option><option id="motionDropOption" value="drop" data-i18n="motionWindowDrop" hidden disabled>Rơi vào Dock (thử nghiệm)</option></select></label>
       <div class="setting-row" id="motionScaleDiagnosticsRow" hidden><span><b data-i18n="motionScaleAvailability">Trạng thái Scale</b><small id="motionScaleStatus" aria-live="polite"></small><small id="motionScaleNative"></small></span><button type="button" id="motionDiagRefresh" data-i18n="motionDiagRefresh">Cập nhật</button></div>
       <details id="motionLastRequest" hidden><summary data-i18n="motionLastRequest">Chẩn đoán lần chuyển động gần nhất (TEST)</summary><pre id="motionDiagText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:inherit;font-size:11px"></pre></details>
       <div class="actions"><button class="ghost-btn" type="button" id="motionPreview" data-i18n="motionPreview">Xem thử hiệu ứng</button><button class="ghost-btn" type="button" id="motionReset" data-i18n="motionReset">Khôi phục mặc định</button></div>
@@ -965,10 +988,10 @@ const dockFallbackText={
   dockDisplayNone:'Chưa có màn hình',dockDisplayOff:'Đã tắt',dockDisplayTarget:'Màn hình hiển thị'
 };
 const dockText=key=>{const value=t(key);return value===key?dockFallbackText[key]||value:value;};
-const dockLookDefaults={size:100,iconSize:44,startIcon:'windows',spacing:10,edgeGap:8,transparency:36,position:'bottom',theme:'auto',magnification:38,autoHide:false};
+const dockLookDefaults={size:100,iconSize:44,startIcon:'windows',spacing:10,edgeGap:8,transparency:36,position:'bottom',theme:'auto',corners:'rounded',magnification:38,autoHide:false};
 const dockLookRanges=['size','iconSize','spacing','edgeGap','transparency','magnification'];
 const dockLookSwitches=['autoHide'];
-const dockLookKeys=[...dockLookRanges,'position','theme','startIcon',...dockLookSwitches];
+const dockLookKeys=[...dockLookRanges,'position','theme','corners','startIcon',...dockLookSwitches];
 function showDockAppearance(){
   const appearance={...dockLookDefaults,...dockOptions.appearance};
   for(const key of dockLookKeys){
@@ -1000,7 +1023,7 @@ $('dockLookReset').addEventListener('click',()=>{
 });
 function requestedDisplays(target){
   return dockDisplays.filter(d=>target.mode==='all'||(target.mode==='primary'&&d.primary)||
-    (target.mode==='selected'&&target.selected===d.id)||(target.mode==='custom'&&target.custom.includes(d.id)));
+    (['selected','follow'].includes(target.mode)&&target.selected===d.id)||(target.mode==='custom'&&target.custom.includes(d.id)));
 }
 const defaultDisplay=()=>dockDisplays.find(d=>d.primary)||dockDisplays[0];
 const displayLabel=d=>d.name+' · '+d.w+' × '+d.h+' · '+d.dpi+' DPI'+(d.primary?' · '+dockText('primaryMonitor'):'');
@@ -1103,7 +1126,7 @@ const utilityLabels={
   network:'Mạng',audio:'Âm thanh',bluetooth:'Bluetooth',battery:'Pin',
   notifications:'Thông báo',quickSettings:'Cài đặt nhanh',spotlight:'Spotlight',explorer:'File Explorer',
   desktop:'Hiện desktop',capture:'Chụp màn hình',record:'Quay màn hình',stats:'Chỉ số taskbar',
-  wallpaper:'Hình nền động',stage:'Stage Manager',settings:'Cài đặt',windows:'Chuyển cửa sổ'
+  wallpaper:'Hình nền động',stage:'Stage Manager',settings:'Cài đặt',windows:'Chuyển cửa sổ',downloads:'Tải xuống',recycleBin:'Thùng rác'
 };
 const utilityKeys=Object.keys(utilityLabels);
 let utilityDisplay=null,utilityDrag=null;
@@ -1219,6 +1242,7 @@ function renderDockPlacement(){
     const missing=target.mode==='custom'?target.custom.filter(id=>!dockDisplays.some(d=>d.id===id)).length:0;
     const choices=$(key+'Choices');
     let markup='';
+    if(target.mode==='follow')markup='<small>'+esc(dockText('dockDisplayFollowHint'))+'</small>';
     if(target.mode==='selected'){
       const values=dockDisplays.map(d=>'<option value="'+esc(d.id)+'"'+(target.selected===d.id?' selected':'')+'>'+esc(displayLabel(d))+'</option>');
       const pending=unavailable?'<option value="" disabled selected>'+esc(dockText('dockDisplayDisconnected'))+'</option>':'';
@@ -1237,7 +1261,7 @@ function renderDockPlacement(){
   $('dockDisplayPreview').innerHTML=dockDisplays.length?dockDisplays.map(d=>{
     const app=layouts.dockDisplay.has(d.id),stage=layouts.stageDisplay.has(d.id);
     return '<div class="dock-display-card"><div class="dock-display-diagram" aria-hidden="true" style="aspect-ratio:'+Math.max(.5,Math.min(2.5,d.w/d.h))+'">'+
-      (app?'<i class="dock-display-bar '+(["left","right"].includes(dockOptions.appearance?.position)?dockOptions.appearance.position:"")+'"></i>':'')+(stage?'<i class="dock-display-stage '+(stageRight(d.id)?'right':'')+'"></i>':'')+
+      (app?'<i class="dock-display-bar '+(["top","left","right"].includes(dockOptions.appearance?.position)?dockOptions.appearance.position:"")+'"></i>':'')+(stage?'<i class="dock-display-stage '+(stageRight(d.id)?'right':'')+'"></i>':'')+
       '</div><b>'+esc(displayLabel(d))+'</b><small>'+esc([app?'Dock':'',stage?'Stage Manager':''].filter(Boolean).join(' · ')||dockText('dockDisplayOff'))+'</small></div>';
   }).join(''):'<p>'+esc(dockText('dockDisplayNone'))+'</p>';
 }
@@ -1308,6 +1332,20 @@ function syncDockSettings(m) {
   const winKeyMessages={waiting:'Đã lưu. Tính năng chỉ hoạt động khi bật chế độ chỉ Dock.',installed:'Đã cài bộ nhận phím. Anh có thể thử phím Win đơn.',failed:'Bộ nhận phím không hoạt động. Windows xử lý phím Win. Tắt rồi bật tùy chọn để thử lại.',maskFailed:'Windows từ chối chuyển tiếp tổ hợp Win. Phím Win đã trở về Windows.'};
   $('dockWinKeyStatus').textContent=winKeyMessages[m.dockWinKeyStatus]||'';
   $('dockStageEnabled').checked=!!dockOptions.stageEnabled;
+  $('stagePeek').checked=!!dockOptions.stagePeek;
+  $('shellContextMenu').checked=!!dockOptions.shellContextMenu;
+  $('altTabOverview').checked=!!dockOptions.altTabOverview;
+  $('volumeKeys').checked=!!dockOptions.volumeKeys;
+  $('jellyDrag').checked=!!dockOptions.jellyDrag;
+  $('snapLayouts').checked=!!dockOptions.snapLayouts;
+  $('alwaysOnTop').checked=!!dockOptions.alwaysOnTop;
+  $('stagePeekDelay').value=String(dockOptions.stagePeekDelay??350);
+  $('stagePeekDelay').disabled=!dockOptions.stagePeek;
+  $('stagePeekDelayValue').textContent=$('stagePeekDelay').value;
+  $('clipboardHistory').checked=!!dockOptions.clipboardHistory;
+  $('clipboardHistoryLimit').value=String(dockOptions.clipboardHistoryLimit??20);
+  $('clipboardHistoryLimit').disabled=!dockOptions.clipboardHistory;
+  $('clipboardHistoryLimitValue').textContent=$('clipboardHistoryLimit').value;
   $('dockAllWindows').checked=!!dockOptions.allWindows;
   $('dockStageSide').value=dockOptions.stageSide==='right'?'right':'left';
   $('dockRuntimeStatus').textContent=dockError||dockText(dockRunning?'dockRunning':dockOptions.enabled||dockOptions.stageEnabled?'dockStarting':'dockStopped');
@@ -1322,6 +1360,40 @@ for(const [id,key,type] of [['dockEnabled','enabled','checked'],['dockStageEnabl
       ['dockAllWindows','allWindows','checked'],['dockStageSide','stageSide','value']])$(id).addEventListener('change',()=>{
   const value=$(id)[type]; dockOptions[key]=value; syncDockTaskbar({}); renderDockPlacement();
   send({t:'dock',[key]:value});
+});
+$('stagePeek').addEventListener('change',()=>{
+  dockOptions.stagePeek=$('stagePeek').checked;$('stagePeekDelay').disabled=!dockOptions.stagePeek;
+  send({t:'dock',stagePeek:dockOptions.stagePeek});
+});
+$('shellContextMenu').addEventListener('change',()=>{
+  dockOptions.shellContextMenu=$('shellContextMenu').checked;send({t:'dock',shellContextMenu:dockOptions.shellContextMenu});
+});
+$('altTabOverview').addEventListener('change',()=>{
+  dockOptions.altTabOverview=$('altTabOverview').checked;send({t:'dock',altTabOverview:dockOptions.altTabOverview});
+});
+$('volumeKeys').addEventListener('change',()=>{
+  dockOptions.volumeKeys=$('volumeKeys').checked;send({t:'dock',volumeKeys:dockOptions.volumeKeys});
+});
+$('jellyDrag').addEventListener('change',()=>{
+  dockOptions.jellyDrag=$('jellyDrag').checked;send({t:'dock',jellyDrag:dockOptions.jellyDrag});
+});
+$('snapLayouts').addEventListener('change',()=>{
+  dockOptions.snapLayouts=$('snapLayouts').checked;send({t:'dock',snapLayouts:dockOptions.snapLayouts});
+});
+$('alwaysOnTop').addEventListener('change',()=>{
+  dockOptions.alwaysOnTop=$('alwaysOnTop').checked;send({t:'dock',alwaysOnTop:dockOptions.alwaysOnTop});
+});
+$('stagePeekDelay').addEventListener('input',()=>{$('stagePeekDelayValue').textContent=$('stagePeekDelay').value;});
+$('stagePeekDelay').addEventListener('change',()=>{
+  dockOptions.stagePeekDelay=Number($('stagePeekDelay').value);send({t:'dock',stagePeekDelay:dockOptions.stagePeekDelay});
+});
+$('clipboardHistory').addEventListener('change',()=>{
+  dockOptions.clipboardHistory=$('clipboardHistory').checked;$('clipboardHistoryLimit').disabled=!dockOptions.clipboardHistory;
+  send({t:'dock',clipboardHistory:dockOptions.clipboardHistory});
+});
+$('clipboardHistoryLimit').addEventListener('input',()=>{$('clipboardHistoryLimitValue').textContent=$('clipboardHistoryLimit').value;});
+$('clipboardHistoryLimit').addEventListener('change',()=>{
+  dockOptions.clipboardHistoryLimit=Number($('clipboardHistoryLimit').value);send({t:'dock',clipboardHistoryLimit:dockOptions.clipboardHistoryLimit});
 });
 for(const key of ['dockDisplay','stageDisplay']){
   function apply(target){dockOptions[key]=target;renderDockPlacement();send({t:'dock',[key]:target});}
@@ -1385,7 +1457,8 @@ function syncMotion(value){
   $('motionEnabled').checked=motionPreferences.animationsEnabled;
   $('motionRespect').checked=motionPreferences.respectSystemReducedMotion;
   $('motionSpeed').value=String(motionPreferences.animationSpeed);
-  $('motionWindowEffect').value=motionPreferences.windowEffect==='scale'?'scale':'windows';
+  $('motionWindowEffect').value=motionPreferences.windowEffect==='scale'||
+    (['genie','drop'].includes(motionPreferences.windowEffect)&&!$('motionGenieOption').disabled)?motionPreferences.windowEffect:'windows';
   motionSpeedLabel();
 }
 let lastMotionDiagnostics=null;
@@ -1426,13 +1499,13 @@ $('motionPreview').addEventListener('click',()=>{
   motionPreviewAnimation=card.animate([{opacity:0,transform:'scale(.90)'},{opacity:1,transform:'scale(1)'}],
     {duration:300/speed,easing:'cubic-bezier(.22,.61,.36,1)'});
 });
-const spotlightInputs=['spotlightEnabled','spotlightHotkeyMode','spotlightDockClick','spotlightFullTheme','spotlightIconSize','spotlightSpacing','spotlightGlassStrength','spotlightGlassBlur','spotlightNames','spotlightFavorites'];
+const spotlightInputs=['spotlightEnabled','spotlightHotkeyMode','spotlightDockClick','spotlightFullTheme','spotlightIconSize','spotlightSpacing','spotlightGlassStrength','spotlightGlassBlur','spotlightNames','spotlightFavorites','spotlightEdgeWave'];
 for(const id of spotlightInputs) $(id).addEventListener('change',()=>send({t:'spotlightPreferences',value:{
   enabled:$('spotlightEnabled').checked,dockFullscreen:$('spotlightDockClick').value!=='compact',
   dockFollowHotkey:$('spotlightDockClick').value==='follow',hotkeyFullscreen:$('spotlightHotkeyMode').value==='full',theme:$('spotlightFullTheme').value,
   iconSize:Number($('spotlightIconSize').value),spacing:Number($('spotlightSpacing').value),
   glassStrength:Number($('spotlightGlassStrength').value),glassBlur:Number($('spotlightGlassBlur').value),
-  showNames:$('spotlightNames').checked,favoritesFirst:$('spotlightFavorites').checked
+  showNames:$('spotlightNames').checked,favoritesFirst:$('spotlightFavorites').checked,edgeWave:$('spotlightEdgeWave').checked
 }}));
 for(const [id,action] of [['spotlightHidden','hidden'],['spotlightRefresh','refresh'],['spotlightReset','reset']])
   $(id).addEventListener('click',()=>send({t:'spotlightLibraryAction',action}));
@@ -1662,6 +1735,10 @@ function applyInitMessage(m) {
   const experiment=m.motionScaleExperiment===true;
   $('motionScaleOption').hidden=!experiment;
   $('motionScaleOption').disabled=!experiment;
+  $('motionGenieOption').hidden=m.motionGenieAvailable!==true;
+  $('motionGenieOption').disabled=m.motionGenieAvailable!==true;
+  $('motionDropOption').hidden=m.motionGenieAvailable!==true;
+  $('motionDropOption').disabled=m.motionGenieAvailable!==true;
   $('motionScaleDiagnosticsRow').hidden=!experiment;
   syncMotion(experiment?(m.motion||motionDefaults):{...m.motion,windowEffect:'windows'});
   syncMotionDiagnostics(m.motionDiagnostics);
@@ -1682,6 +1759,7 @@ function applyInitMessage(m) {
     $('spotlightGlassBlur').value=p.glassBlur??48;
     $('spotlightNames').checked=p.showNames;
     $('spotlightFavorites').checked=p.favoritesFirst;
+    $('spotlightEdgeWave').checked=!!p.edgeWave;
   }
   if (m.launcherAppearance) {
     $('launcherTheme').value = m.launcherAppearance.theme;

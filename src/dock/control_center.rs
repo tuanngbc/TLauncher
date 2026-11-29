@@ -16,7 +16,7 @@ const METRIC_TIMER:usize=1;
 const ENTRANCE_TIMER:usize=2;
 const SINGLE_LINE:u32=DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS;
 #[derive(Clone)]
-pub(super) enum Command{AddApp,WindowsTray,BackgroundApps,Widget(UtilityWidget),Run(Action),Wifi(super::wifi::Change),App{path:String,operation:super::AppOperation},Window{hwnd:usize,pid:u32,tid:u32},StageMember(super::WindowIdentity)}
+pub(super) enum Command{AddApp,WindowsTray,BackgroundApps,HiddenApps,ShowHiddenApp(Option<String>),AudioMixer,Media,Calendar,Sensors(super::sensors::Action),Notifications(super::notifications::Action),News(super::news::Action),Weather(super::weather_panel::Action),Overview,SnapLayouts,Topmost(Option<super::WindowIdentity>),SnapWindow(super::WindowIdentity),Shelf(super::shelf::Action),CaptureAccess(super::capture_access::Action),Desktop(bool),Comfort(super::comfort::Action),Recycle(super::recycle_bin::Action),Clipboard,ClipboardCopy(u64),ClipboardRemove(Option<u64>),Widget(UtilityWidget),Run(Action),Wifi(super::wifi::Change),Radio(super::radios::Request),Brightness(Option<super::brightness::Query>),DisplaySettings,App{path:String,operation:super::AppOperation},Window{hwnd:usize,pid:u32,tid:u32},StageMember(super::WindowIdentity)}
 #[derive(Clone)]
 pub(super) struct Card{pub icon:Option<UtilityWidget>,pub title:String,pub hint:String,pub action:Option<Command>}
 pub(super) struct View{pub title:String,pub hint:String,pub cards:Vec<Card>,pub metrics:Option<MetricOptions>}
@@ -95,8 +95,11 @@ fn metric_cards(view:&Snapshot,cfg:MetricOptions)->Vec<Card>{
 struct Panel {
     layered:bool,dirty:bool,
     hwnd:HWND,owner:HWND,tag:usize,anchor:chrome::Anchor,dpi:u32,layer:Layer,ink:Option<Layer>,
-    glass:super::glass::Glass,fonts:[HFONT;4], view:View, metrics:Option<Metrics>, index:Option<usize>, pressed:Option<usize>, page:usize,
-    cols:usize,per_page:usize, row_height:i32,list:bool,entrance:Option<super::motion::Tween>,shadow:Option<chrome::PanelShadow>,hub:bool,
+    glass:super::glass::Glass,fonts:[HFONT;4], view:View, metrics:Option<Metrics>, index:Option<usize>, pressed:Option<usize>, pressed_point:Option<POINT>, page:usize,
+    cols:usize,per_page:usize, row_height:i32,list:bool,shelf:bool,rasters:surface::IconRasters,entrance:Option<super::motion::Tween>,shadow:Option<chrome::PanelShadow>,hub:bool,
+    access:Option<super::control_access::Provider>,access_token:usize,
+    forecast:Option<super::forecast_card::Card>,
+    news_canvas:Option<super::news_card::Canvas>,
 }
 impl Drop for Panel {
     fn drop(&mut self){unsafe{for &f in &self.fonts{if !f.is_null(){DeleteObject(f);}}}}
@@ -175,18 +178,48 @@ impl Panel{
         if let Some(shadow)=&self.shadow{shadow.opacity(alpha);}
         self.layer.present_at(self.hwnd,None,alpha)
     }
+    unsafe fn paint_news(&mut self)->bool{
+        if self.news_canvas.is_none(){return true;}
+        let rows=self.cards().iter().enumerate().filter(|(_,c)|matches!(c.action.as_ref(),Some(Command::News(super::news::Action::Article(..)))))
+            .map(|(i,c)|(self.rect(i),c.title.clone(),c.hint.clone(),self.index==Some(i))).collect::<Vec<_>>();
+        let canvas=self.news_canvas.as_mut().unwrap();
+        for (rect,title,time,focused) in rows{
+            if !canvas.draw(self.ink.as_mut().unwrap_or(&mut self.layer),rect,self.dpi,&title,&time,self.anchor.dark,focused){return false;}
+        }true
+    }
     fn rect(&self,i:usize)->RECT{
         let pad=chrome::scale(self.dpi,14);
+        if self.forecast.as_ref().is_some_and(|f|i<f.rows()){
+            let top=chrome::scale(self.dpi,67);
+            if i==0{return RECT{left:pad,top,right:self.layer.size.0-pad,bottom:top+chrome::scale(self.dpi,100)};}
+            let width=(self.layer.size.0-2*pad-chrome::scale(self.dpi,16))/5;
+            let left=pad+chrome::scale(self.dpi,8)+(i-1) as i32*width;
+            return RECT{left,top:top+chrome::scale(self.dpi,104),right:left+width,bottom:top+chrome::scale(self.dpi,164)};
+        }
+        if self.shelf&&i<3{
+            let gap=chrome::scale(self.dpi,6);
+            let width=(self.layer.size.0-2*pad-2*gap)/3;
+            let left=pad+i as i32*(width+gap);let top=chrome::scale(self.dpi,67);
+            return RECT{left,top,right:left+width,bottom:top+chrome::scale(self.dpi,30)};
+        }
+        let i=i-self.pinned();
         let gap=chrome::scale(self.dpi,if self.list{3}else{8});
-        let top=chrome::scale(self.dpi,67)+(i/self.cols) as i32*(self.row_height+gap);
+        let top=chrome::scale(self.dpi,if self.forecast.is_some(){243}else if self.shelf{105}else{67})+(i/self.cols) as i32*(self.row_height+gap);
         let w=((self.layer.size.0-2*pad-gap*(self.cols as i32-1))/self.cols as i32).max(1);
         let left=pad+(i%self.cols) as i32*(w+gap);
         RECT{left,top,right:left+w,bottom:top+self.row_height}
     }
-    fn cards(&self)->&[Card]{
-        let start=(self.page*self.per_page).min(self.view.cards.len());
+    fn pinned(&self)->usize{if self.shelf{3}else{self.forecast.as_ref().map_or(0,|f|f.rows())}}
+    fn cards(&self)->Vec<&Card>{
+        let pinned=self.pinned();let start=(self.page*self.per_page+pinned).min(self.view.cards.len());
         let end=(start+self.per_page).min(self.view.cards.len());
-        &self.view.cards[start..end]
+        let mut cards=Vec::with_capacity(end-start+pinned);
+        cards.extend(self.view.cards.iter().take(pinned));
+        cards.extend(self.view.cards[start..end].iter());cards
+    }
+    fn card(&self,i:usize)->Option<&Card>{
+        let index=if i<self.pinned(){i}else{self.page*self.per_page+i};
+        self.view.cards.get(index)
     }
     fn hit(&self,x:i32,y:i32)->Option<usize>{
         self.cards().iter().enumerate().find_map(|(i,c)|{
@@ -194,26 +227,65 @@ impl Panel{
             (c.action.is_some()&&x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom).then_some(i)
         })
     }
-    fn pages(&self)->usize{self.view.cards.len().div_ceil(self.per_page).max(1)}
+    fn pages(&self)->usize{self.view.cards.len().saturating_sub(self.pinned()).div_ceil(self.per_page).max(1)}
     fn page_delta(&mut self,delta:isize){
         self.page=self.page.saturating_add_signed(delta).min(self.pages()-1);
+        self.access_token=serial();
         self.index=self.cards().iter().position(|c|c.action.is_some());self.pressed=None;
+    }
+    unsafe fn update_access(&self){
+        let Some(access)=self.access.as_ref()else{return;};
+        if self.entrance.is_some_and(|t|t.to==0.0){access.close();return;}
+        let mut origin=POINT{x:0,y:0};if ClientToScreen(self.hwnd,&mut origin)==0{return;}
+        let mut rows=self.cards().iter().enumerate().map(|(i,c)|{
+            let mut r=self.rect(i);r.left+=origin.x;r.right+=origin.x;r.top+=origin.y;r.bottom+=origin.y;
+            super::control_access::Row{name:if c.hint.is_empty(){c.title.clone()}else{format!("{} · {}",c.title,c.hint)},rect:r,enabled:c.action.is_some(),button:c.action.is_some()||self.shelf&&i<3,
+                action:crate::launcher::localized("Mở","Open","打开").into()}
+        }).collect::<Vec<_>>();
+        if self.pages()>1{
+            let (w,h)=self.layer.size;let top=origin.y+h-chrome::scale(self.dpi,30);
+            for (left,right,name,enabled) in [(0,w/2,crate::launcher::localized("Trang trước","Previous page","上一页"),self.page>0),
+                (w/2,w,crate::launcher::localized("Trang sau","Next page","下一页"),self.page+1<self.pages())]{
+                rows.push(super::control_access::Row{name:name.into(),rect:RECT{left:origin.x+left,right:origin.x+right,top,bottom:origin.y+h},enabled,button:true,action:name.into()});
+            }
+        }
+        access.update(self.hwnd,&self.view.title,&rows,self.index,self.access_token);
     }
     unsafe fn paint(&mut self){
         let (w,h)=self.layer.size;
         let g=self.ink.as_ref().unwrap_or(&self.layer).dc();
         let p=Palette::new(self.anchor.dark);
-        let px=|n|chrome::scale(self.dpi,n);
+        let dpi=self.dpi;let px=|n|chrome::scale(dpi,n);
         if !self.glass.draw(g,w,h){super::fill(g,RECT{left:0,top:0,right:w,bottom:h},chrome::color(p.panel));}
         let old=SelectObject(g,self.fonts[0]);
         chrome::text(g,RECT{left:px(18),top:px(13),right:w-px(18),bottom:px(41)},&self.view.title,p.ink,SINGLE_LINE);
         SelectObject(g,self.fonts[2]);
         chrome::text(g,RECT{left:px(18),top:px(41),right:w-px(14),bottom:px(59)},&self.view.hint,p.muted,SINGLE_LINE);
+        let had_forecast=self.forecast.is_some();
+        let forecast_drawn=if let Some(f)=self.forecast.as_mut(){f.draw(self.ink.as_mut().unwrap_or(&mut self.layer),RECT{left:px(14),top:px(67),right:w-px(14),bottom:px(235)},self.dpi,self.index==Some(0))}else{false};
+        if had_forecast&&!forecast_drawn{
+            self.forecast=None;
+            self.access_token=serial();self.index=None;self.pressed=None;self.pressed_point=None;
+            self.page=self.page.min(self.pages()-1);
+            if !old.is_null(){SelectObject(g,old);}
+            // Repaint the real glass too: a failed EndDraw may have changed
+            // part of the DC before reporting failure. Never keep those pixels.
+            self.paint();return;
+        }
+        if !self.paint_news(){
+            self.news_canvas=None;self.access_token=serial();self.index=None;self.pressed=None;self.pressed_point=None;
+            if !old.is_null(){SelectObject(g,old);}self.paint();return;
+        }
+        let pinned=self.pinned();
+        let news_drawn=self.news_canvas.is_some();
         let cards=self.cards();
         let mut glyphs=Vec::with_capacity(cards.len());
+        let mut thumbnails=Vec::new();
         for (i,c) in cards.iter().enumerate(){
+            if forecast_drawn&&i<pinned{continue;}
             let r=self.rect(i);
             let focused=self.index==Some(i);
+            if news_drawn&&matches!(c.action.as_ref(),Some(Command::News(super::news::Action::Article(..)))){continue;}
             let is_metric=self.metrics.is_some();
             let fill=match (self.anchor.dark,focused){
                 (true,true)=>[82,72,63],(true,false)=>[70,62,56],
@@ -227,6 +299,18 @@ impl Panel{
                     super::fill(g,RECT{left:r.left+px(8),top:r.top-px(2),right:r.right-px(8),bottom:r.top-px(1)},chrome::color(p.edge));
                 }
             }else{chrome::box_fill(g,r,px(20),fill,focused.then_some(p.accent));}
+            if self.shelf{
+                SelectObject(g,self.fonts[2]);
+                if let Some(Command::Shelf(super::shelf::Action::Item(id)))=c.action.as_ref(){
+                    let slot=Rect{x:r.left as f32,y:(r.top+px(1)) as f32,w:(r.right-r.left) as f32,h:px(48) as f32};
+                    if let Some(image)=super::shelf_previews::image(*id){thumbnails.push((slot,Some(image)));}
+                    else{thumbnails.push((slot,None));}
+                    chrome::text(g,RECT{left:r.left+px(3),top:r.top+px(51),right:r.right-px(3),bottom:r.bottom-px(2)},&c.title,p.ink,SINGLE_LINE|DT_CENTER);
+                }else{
+                    chrome::text(g,RECT{left:r.left+px(3),right:r.right-px(3),..r},&c.title,if c.action.is_some(){p.ink}else{p.muted},SINGLE_LINE|DT_CENTER);
+                }
+                continue;
+            }
             let inner=r.left+px(if c.icon.is_some(){if self.list{38}else{44}}else{12});
             let first=px(if is_metric||self.list{4}else{6});
             let text_bounds=RECT{left:inner,top:r.top+first,right:r.right-px(9),
@@ -272,6 +356,13 @@ impl Panel{
             for pixel in self.layer.pixels().chunks_exact_mut(4){pixel[3]=255;}
         }
         let scale=self.dpi as f32/96.0;
+        for (slot,image) in thumbnails{
+            if let Some(image)=image{self.rasters.paint(self.layer.pixels(),w,h,slot,&image);}
+            else{
+                let side=px(30) as f32;
+                surface::fallback_icon(self.layer.pixels(),w,h,Rect{x:slot.x+(slot.w-side)/2.0,y:slot.y+(slot.h-side)/2.0,w:side,h:side},p.muted);
+            }
+        }
         for (icon,badge) in glyphs{
             let data=self.layer.pixels();
             surface::rounded(data,w,h,badge,badge.w*0.5,p.accent,if self.anchor.dark{46}else{30});
@@ -280,6 +371,7 @@ impl Panel{
             surface::status_on(data,w,h,slot,scale,p.accent,Some(icon));
         }
         if self.layered{chrome::mask_popup(self.layer.pixels(),w,h,px(16) as f32,if self.glass.is_ready(){255}else{self.anchor.alpha()});}
+        self.update_access();
     }
 }
 pub(super) fn wants_status()->bool{
@@ -301,20 +393,32 @@ pub(super) unsafe fn status_changed(){
         }
         if changed{p.dirty=true;Some(p.hwnd)}else{None}
     });
-    if let Some(hwnd)=hwnd{InvalidateRect(hwnd,ptr::null(),0);}
+    if let Some(hwnd)=hwnd{InvalidateRect(hwnd,ptr::null(),0);announce(hwnd);}
 }
 pub(super) fn ticket(owner:HWND)->Option<usize>{
     PANE.with(|s|s.borrow().as_ref().filter(|p|p.owner==owner).map(|p|p.tag))
 }
+pub(super) fn window(owner:HWND)->Option<HWND>{PANE.with(|s|s.borrow().as_ref().filter(|p|p.owner==owner).map(|p|p.hwnd))}
+#[cfg(test)]pub(super) fn fixture_access_count(owner:HWND)->Option<u32>{PANE.with(|s|s.borrow().as_ref().filter(|p|p.owner==owner).map(|p|(p.cards().len()+if p.pages()>1{2}else{0}) as u32))}
+#[cfg(test)]pub(super) fn fixture_news_rect(owner:HWND)->Option<RECT>{PANE.with(|s|{let s=s.borrow();let p=s.as_ref().filter(|p|p.owner==owner)?;
+    p.cards().iter().enumerate().find_map(|(i,c)|matches!(c.action.as_ref(),Some(Command::News(super::news::Action::Article(..)))).then(||p.rect(i)))
+})}
 pub(super) unsafe fn update(owner:HWND,ticket:usize,view:View){
     let hwnd=PANE.with(|s|{
         let mut slot=s.borrow_mut();
         let panel=slot.as_mut().filter(|p|p.owner==owner&&p.tag==ticket)?;
         panel.view=view;
+        panel.access_token=serial();
+        panel.page=panel.page.min(panel.pages()-1);
+        panel.index=None;panel.pressed=None;panel.pressed_point=None;
         panel.dirty=true;
         Some(panel.hwnd)
     });
-    if let Some(hwnd)=hwnd{InvalidateRect(hwnd,ptr::null(),0);}
+    if let Some(hwnd)=hwnd{InvalidateRect(hwnd,ptr::null(),0);announce(hwnd);}
+}
+pub(super) unsafe fn update_forecast(owner:HWND,ticket:usize,view:View,forecast:super::forecast_card::Card){
+    PANE.with(|s|{if let Some(p)=s.borrow_mut().as_mut().filter(|p|p.owner==owner&&p.tag==ticket&&p.forecast.is_some()){p.forecast=Some(forecast);}});
+    update(owner,ticket,view);
 }
 pub(super) fn open_for(owner:HWND)->bool{
     PANE.with(|s|s.borrow().as_ref().is_some_and(|p|p.owner==owner))
@@ -339,24 +443,38 @@ pub(super) unsafe fn follow_hub(owner:HWND,dock:crate::launcher::DockAnchor){
         chrome::PanelShadow::sync(&mut p.shadow,hwnd,owner,rect,dpi,anchor.side,anchor.dark);
     });
 }
-pub(super) unsafe fn show(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,false,false);}
-pub(super) unsafe fn show_list(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,true,false);}
-pub(super) unsafe fn show_hub(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,false,true);}
-unsafe fn show_inner(owner:HWND,anchor:chrome::Anchor,view:View,list:bool,hub:bool){
+pub(super) unsafe fn show(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,false,false,false,None,None,false);}
+pub(super) unsafe fn show_list(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,true,false,false,None,None,false);}
+pub(super) unsafe fn show_list_capacity(owner:HWND,anchor:chrome::Anchor,view:View,capacity:usize){show_inner(owner,anchor,view,true,false,false,Some(capacity),None,false);}
+pub(super) unsafe fn show_news(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,true,false,false,Some(10),None,true);}
+pub(super) unsafe fn show_hub(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,false,true,false,None,None,false);}
+pub(super) unsafe fn show_shelf(owner:HWND,anchor:chrome::Anchor,view:View){show_inner(owner,anchor,view,false,false,true,None,None,false);shelf_page();}
+pub(super) unsafe fn show_forecast(owner:HWND,anchor:chrome::Anchor,view:View,forecast:super::forecast_card::Card){show_inner(owner,anchor,view,true,false,false,Some(8),Some(forecast),false);}
+pub(super) unsafe fn show_widgets(owner:HWND,anchor:chrome::Anchor,view:View,forecast:super::forecast_card::Card){show_inner(owner,anchor,view,true,false,false,Some(12),Some(forecast),true);}
+unsafe fn shelf_page(){
+    let request=PANE.with(|s|{let s=s.borrow();let p=s.as_ref().filter(|p|p.shelf)?;
+        let rows=p.cards().into_iter().filter_map(|c|match c.action.as_ref(){
+            Some(Command::Shelf(super::shelf::Action::Item(id)))=>Some((*id,std::path::PathBuf::from(&c.hint))),_=>None}).collect();
+        Some((p.hwnd,p.tag,rows,p.dpi))});
+    if let Some((hwnd,tag,rows,dpi))=request{super::shelf_previews::request(hwnd,tag,rows,dpi);}
+}
+pub(super) fn first_page(owner:HWND,ticket:usize){PANE.with(|s|if let Some(p)=s.borrow_mut().as_mut().filter(|p|p.owner==owner&&p.tag==ticket){p.page=0;});}
+unsafe fn show_inner(owner:HWND,anchor:chrome::Anchor,view:View,list:bool,hub:bool,shelf:bool,capacity:Option<usize>,forecast:Option<super::forecast_card::Card>,news:bool){
     super::utilities::close_panels();
     let dpi=windows_sys::Win32::UI::HiDpi::GetDpiForWindow(owner).clamp(72,288);
     let px=|n|chrome::scale(dpi,n);
     let Some(work)=(if hub{anchor.panel_work(dpi)}else{anchor.work()})else{return;};
+    let forecast=forecast.filter(|_|work.bottom-work.top>=px(420));let has_forecast=forecast.is_some();
     let double=!list&&view.metrics.map_or(view.cards.len()>3,|o|o.compact);
-    let cols=if double&&work.right-work.left>=px(365){2}else{1};
-    let width=px(if list{350}else if cols==2{432}else{328}).min(work.right-work.left);
-    let row_height=px(if list{40}else if view.metrics.is_some(){57}else{52});
+    let cols=if shelf{if work.right-work.left>=px(520){6}else if work.right-work.left>=px(320){3}else{2}}else if double&&work.right-work.left>=px(365){2}else{1};
+    let width=px(if shelf{548}else if list{350}else if cols==2{432}else{328}).min(work.right-work.left);
+    let row_height=px(if shelf{74}else if news{56}else if list{40}else if view.metrics.is_some(){57}else{52});
     let gap=px(if list{3}else{8});
-    let budget=(work.bottom-work.top-px(132)).max(row_height);
-    let rows=(budget/(row_height+gap)).clamp(1,9) as usize;
+    let budget=(work.bottom-work.top-px(if has_forecast{308}else if shelf{170}else{132})).max(row_height);
+    let rows=(budget/(row_height+gap)).clamp(1,if shelf{6/cols as i32}else{9}) as usize;
     let per_page=cols*rows;
-    let expected=view.metrics.map_or(view.cards.len(),|m|m.mask.count_ones() as usize);
-    let height=(px(84)+expected.clamp(1,per_page).div_ceil(cols) as i32*(row_height+gap)
+    let expected=capacity.unwrap_or_else(||view.metrics.map_or(view.cards.len().saturating_sub(if shelf{3}else{0}),|m|m.mask.count_ones() as usize));
+    let height=(px(if has_forecast{260}else if shelf{122}else{84})+expected.clamp(1,per_page).div_ceil(cols) as i32*(row_height+gap)
         +if expected>per_page{px(30)}else{0}).min(work.bottom-work.top).max(1);
     let Some(layer)=Layer::new(width,height)else{return;};
     let ink=Layer::new(width*2,height*2).inspect(|ink|{
@@ -378,7 +496,7 @@ unsafe fn show_inner(owner:HWND,anchor:chrome::Anchor,view:View,list:bool,hub:bo
     let metrics=view.metrics.map(Metrics::new);
     let start=std::time::Instant::now();
     let animated=super::motion::native_allowed();
-    let mut p=Panel{hwnd,owner,tag,anchor,dpi,layered:true,dirty:false,layer,ink,glass,fonts,view,metrics,index:None,pressed:None,page:0,cols,per_page,row_height,list,entrance:None,shadow:None,hub};
+    let mut p=Panel{hwnd,owner,tag,anchor,dpi,layered:true,dirty:false,layer,ink,glass,fonts,view,metrics,index:None,pressed:None,pressed_point:None,page:0,cols,per_page,row_height,list,shelf,rasters:surface::IconRasters::default(),entrance:None,shadow:None,hub,access:None,access_token:serial(),forecast,news_canvas:if news{super::news_card::Canvas::new()}else{None}};
     // A hidden HWND can't be relied on to dispatch WM_PAINT. Submit the
     // completed bitmap directly, then show the window with content.
     p.paint();
@@ -413,10 +531,51 @@ unsafe fn show_inner(owner:HWND,anchor:chrome::Anchor,view:View,list:bool,hub:bo
 }
 unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
     match msg{
+        WM_GETOBJECT if l as i32 == -4=>PANE.with(|s|{
+            let Ok(mut s)=s.try_borrow_mut()else{return 0;};
+            let Some(p)=s.as_mut().filter(|p|p.hwnd==hwnd&&!p.entrance.is_some_and(|t|t.to==0.0))else{return 0;};
+            if p.access.is_none(){p.access=super::control_access::Provider::new();}p.update_access();
+            p.access.as_ref().map_or(0,|a|a.object(w))
+        }),
+        super::control_access::SELECT|super::control_access::CHOOSE=>{
+            let (action,accepted)=PANE.with(|s|{
+                let Ok(mut s)=s.try_borrow_mut()else{return (None,false);};
+                let Some(p)=s.as_mut().filter(|p|p.hwnd==hwnd&&p.access.is_some()&&p.access_token==l as usize&&!p.entrance.is_some_and(|t|t.to==0.0))else{return (None,false);};
+                let n=p.cards().len();
+                if w>=n{
+                    if msg!=super::control_access::CHOOSE||p.pages()==1||w>n+1||w==n&&p.page==0||w==n+1&&p.page+1==p.pages(){return (None,false);}
+                    p.page_delta(if w==n{-1}else{1});p.dirty=true;p.update_access();return (None,true);
+                }
+                let Some(action)=p.card(w).and_then(|c|c.action.clone())else{return (None,false);};
+                p.index=Some(w);p.dirty=true;p.update_access();
+                (if msg==super::control_access::CHOOSE{Some((p.owner,action))}else{None},true)
+            });
+            if accepted{SetFocus(hwnd);shelf_page();InvalidateRect(hwnd,ptr::null(),0);announce(hwnd);}
+            if let Some((owner,action))=action{dispatch(owner,hwnd,action);}0
+        },
+        WM_MOVE=>{
+            let access=PANE.with(|s|{let Ok(s)=s.try_borrow()else{return false;};
+                let Some(p)=s.as_ref().filter(|p|p.hwnd==hwnd&&p.access.is_some())else{return false;};p.update_access();true});
+            if access{windows_sys::Win32::UI::Accessibility::NotifyWinEvent(0x800b,hwnd,-4,0);}
+            DefWindowProcW(hwnd,msg,w,l)
+        },
         WM_ERASEBKGND=>1,
-        WM_ACTIVATE if w&0xffff==WA_INACTIVE as usize=>{PostMessageW(hwnd,WM_CLOSE,0,0);0},
+        WM_ACTIVATE if w&0xffff==WA_INACTIVE as usize=>{
+            let shelf=PANE.with(|s|s.borrow().as_ref().is_some_and(|p|p.hwnd==hwnd&&p.shelf));
+            if !shelf&&!super::shelf::modal()&&!super::capture_access::pending()&&!super::notifications::consent_pending(hwnd){PostMessageW(hwnd,WM_CLOSE,0,0);}0
+        },
+        super::shelf::CHANGED=>{super::shelf::changed(hwnd);0},
+        super::shelf_previews::READY=>{
+            if super::shelf_previews::receive(hwnd,w){PANE.with(|s|if let Some(p)=s.borrow_mut().as_mut().filter(|p|p.hwnd==hwnd&&p.tag==w){p.dirty=true;});InvalidateRect(hwnd,ptr::null(),0);}0
+        },
+        WM_TIMER if w==super::shelf_previews::RETRY=>{super::shelf_previews::submit(hwnd);0},
+        super::notifications::READY=>{super::notifications::receive(hwnd,w);0},
+        super::sensors::READY=>{super::sensors::receive(hwnd,w);0},
+        super::news::READY=>{super::news::receive(hwnd,w);0},
+        crate::weather::READY=>{super::weather_panel::receive(hwnd,w);0},
         WM_DPICHANGED=>{DestroyWindow(hwnd);0},
         WM_CLOSE=>{
+            PANE.with(|s|if let Some(p)=s.borrow().as_ref().filter(|p|p.hwnd==hwnd){if let Some(access)=&p.access{access.close();}});
             let animated=PANE.with(|s|{
                 let mut slot=s.borrow_mut();
                 let Some(p)=slot.as_mut().filter(|p|p.hwnd==hwnd&&p.layered)else{return false;};
@@ -435,6 +594,12 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
             0
         },
         WM_NCDESTROY=>{
+            super::shelf_previews::close(hwnd);
+            super::shelf::detach(hwnd);
+            super::sensors::detach(hwnd);
+            super::notifications::detach(hwnd);
+            super::news::detach(hwnd);
+            super::weather_panel::detach(hwnd);
             KillTimer(hwnd,METRIC_TIMER);
             KillTimer(hwnd,ENTRANCE_TIMER);
             let owner=PANE.with(|s|{
@@ -507,11 +672,24 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                 let before=(p.index,p.page);
                 let mut action=None;
                 match msg{
-                    WM_MOUSEMOVE=>{p.index=p.hit(x,y);}
-                    super::WM_DOCK_MOUSELEAVE|WM_CAPTURECHANGED=>{p.index=None;p.pressed=None;}
-                    WM_LBUTTONDOWN=>{p.pressed=p.hit(x,y);}
+                    WM_MOUSEMOVE=>{
+                        p.index=p.hit(x,y);
+                        if let Some(point)=p.pressed_point.filter(|_|w&1!=0){ // MK_LBUTTON is still physically held
+                            if (x-point.x).abs()>=windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXDRAG,p.dpi).max(4)||(y-point.y).abs()>=windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CYDRAG,p.dpi).max(4){
+                                action=p.pressed.and_then(|i|p.card(i)).and_then(|c|c.action.as_ref()).and_then(super::shelf::drag_command);
+                                if action.is_some(){p.pressed=None;p.pressed_point=None;}
+                            }
+                        }
+                    }
+                    super::WM_DOCK_MOUSELEAVE=>{
+                        let shelf_drag=p.pressed.and_then(|i|p.card(i)).and_then(|c|c.action.as_ref()).and_then(super::shelf::drag_command).is_some();
+                        if GetCapture()!=hwnd||!shelf_drag{p.index=None;p.pressed=None;p.pressed_point=None;}
+                    },
+                    WM_CAPTURECHANGED=>{p.index=None;p.pressed=None;p.pressed_point=None;},
+                    WM_LBUTTONDOWN=>{p.pressed=p.hit(x,y);p.pressed_point=Some(POINT{x,y});}
                     WM_LBUTTONUP=>{
                         let from=p.pressed.take();
+                        p.pressed_point=None;
                         if let Some(i)=p.hit(x,y).filter(|i|Some(*i)==from){action=p.cards()[i].action.clone();}
                         else if p.pages()>1&&y>=p.layer.size.1-chrome::scale(p.dpi,33){
                             p.page_delta(if x>=p.layer.size.0/2{1}else{-1});
@@ -524,7 +702,7 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                         if n>0{
                             let i=p.index.unwrap_or(0);
                             match key{
-                                VK_RETURN|VK_SPACE=>action=p.cards().get(i).and_then(|c|c.action.clone()),
+                                VK_RETURN|VK_SPACE=>action=p.card(i).and_then(|c|c.action.clone()),
                                 VK_HOME=>p.index=Some(0),VK_END=>p.index=Some(n-1),
                                 VK_UP|VK_DOWN|VK_LEFT|VK_RIGHT|VK_TAB=>{
                                     let step=match key{VK_UP=>-(p.cols as isize),VK_DOWN=>p.cols as isize,
@@ -547,19 +725,176 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
                 let mut event=TRACKMOUSEEVENT{cbSize:mem::size_of::<TRACKMOUSEEVENT>() as u32,dwFlags:TME_LEAVE,hwndTrack:hwnd,dwHoverTime:0};
                 TrackMouseEvent(&mut event);
             }
+            if repaint{shelf_page();announce(hwnd);}
             if capture{SetCapture(hwnd);}
             if msg==WM_LBUTTONUP{ReleaseCapture();}
             if let Some((owner,action))=action{
-                DestroyWindow(hwnd);
-                super::perform_control(owner,action);
+                dispatch(owner,hwnd,action);
             }else if repaint{InvalidateRect(hwnd,ptr::null(),0);}
             0
         },
         _=>DefWindowProcW(hwnd,msg,w,l),
     }
 }
+unsafe fn dispatch(owner:HWND,hwnd:HWND,action:Command){
+    if GetCapture()==hwnd{ReleaseCapture();}
+    match action{
+        Command::Shelf(action)=>super::shelf::perform(owner,hwnd,action),
+        Command::Sensors(action)=>super::sensors::perform(owner,hwnd,action),
+        Command::Notifications(action)=>super::notifications::perform(owner,hwnd,action),
+        Command::News(action)=>super::news::perform(owner,hwnd,action),
+        Command::Weather(action)=>super::weather_panel::perform(owner,hwnd,action),
+        action=>{DestroyWindow(hwnd);super::perform_control(owner,action);}
+    }
+}
+unsafe fn announce(hwnd:HWND){
+    let index=PANE.with(|s|{let Ok(s)=s.try_borrow()else{return None;};
+        let p=s.as_ref().filter(|p|p.hwnd==hwnd&&p.access.is_some())?;p.update_access();Some(p.index)});
+    if let Some(index)=index{
+        windows_sys::Win32::UI::Accessibility::NotifyWinEvent(0x8004,hwnd,-4,0);
+        if let Some(i)=index{windows_sys::Win32::UI::Accessibility::NotifyWinEvent(0x8006,hwnd,-4,i as i32+1);windows_sys::Win32::UI::Accessibility::NotifyWinEvent(0x8005,hwnd,-4,i as i32+1);}
+    }
+}
 #[cfg(test)] mod tests{
     use super::*;
+    #[cfg(target_env="msvc")]
+    #[test]#[ignore="hosted partial News draw failure/full glass repaint/stale access refusal; no feed or browser"]
+    fn native_news_failure_releases_canvas_and_preserves_accessible_list(){
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(),Ok("true"));unsafe{
+            let owner=CreateWindowExW(WS_EX_TOOLWINDOW,wide("STATIC").as_ptr(),wide("News fallback fixture").as_ptr(),WS_POPUP,10,10,160,60,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),ptr::null());assert!(!owner.is_null());
+            struct Cleanup(HWND);impl Drop for Cleanup{fn drop(&mut self){unsafe{close_for(self.0);DestroyWindow(self.0);}}}let _cleanup=Cleanup(owner);
+            let cards=vec![Card{title:"Synthetic long news headline for the native row renderer".into(),hint:"14:35".into(),icon:None,action:Some(Command::News(super::super::news::Action::Article(1,0)))},Card{title:"Refresh".into(),hint:String::new(),icon:None,action:Some(Command::News(super::super::news::Action::Refresh(1)))}];
+            show_news(owner,chrome::Anchor{point:POINT{x:400,y:650},side:super::super::DockSide::Bottom,dark:false,transparency:30},View{title:"News fallback".into(),hint:"Synthetic only".into(),cards,metrics:None});
+            let popup=window(owner).unwrap();let accessible=super::super::control_access::get(popup);assert!(!accessible.is_null());
+            let old=PANE.with(|s|{let mut s=s.borrow_mut();let p=s.as_mut().unwrap();assert!(p.news_canvas.is_some());p.index=Some(0);p.pressed=Some(0);p.pressed_point=Some(POINT{x:20,y:75});p.access_token});
+            super::super::news_card::fail_next();PANE.with(|s|{let mut s=s.borrow_mut();let p=s.as_mut().unwrap();p.paint();assert!(p.news_canvas.is_none());assert_ne!(old,p.access_token);assert!(p.index.is_none()&&p.pressed.is_none()&&p.pressed_point.is_none());assert!(p.layer.pixels().chunks_exact(4).all(|p|p[..3]!=[255,0,255]));assert!(p.present());});
+            assert_eq!(SendMessageW(popup,super::super::control_access::CHOOSE,0,old as isize),0);
+            assert_eq!(super::super::control_access::probe(accessible,fixture_access_count(owner).unwrap(),0,0),0);close_for(owner);assert_eq!(super::super::control_access::probe(accessible,0,0,3),0);super::super::control_access::release(accessible);
+            println!("FLUIDWIN_NEWS_FALLBACK partial_pixels=REMOVED glass=REPAINTED canvas=RELEASED keyboard_pressed=CLEARED old_access=REFUSED msaa_list=VERIFIED");
+        }
+    }
+    #[cfg(target_env="msvc")]
+    #[test]#[ignore="hosted partial weather-render failure, glass repaint and accessibility revision; synthetic panel only"]
+    fn native_forecast_failure_repaints_glass_and_revokes_old_access_actions(){
+        if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true"){return;}
+        unsafe{
+            let owner=CreateWindowExW(WS_EX_TOOLWINDOW,wide("STATIC").as_ptr(),wide("Forecast fallback fixture").as_ptr(),WS_POPUP,10,10,160,60,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),ptr::null());assert!(!owner.is_null());
+            struct Cleanup(HWND);impl Drop for Cleanup{fn drop(&mut self){unsafe{close_for(self.0);DestroyWindow(self.0);}}}let _cleanup=Cleanup(owner);
+            let forecast=super::super::forecast_card::Card::new("Synthetic city".into(),"25°C".into(),"Rain".into(),Some(61),vec![super::super::forecast_card::Day{code:61,label:"Today".into(),temperature:"29° 20°".into()}]);
+            let cards=vec![Card{title:"Synthetic city · 25°C".into(),hint:"Rain".into(),icon:None,action:Some(Command::Weather(super::super::weather_panel::Action::City))},Card{title:"Today · 20–29°C".into(),hint:"Rain".into(),icon:None,action:None},Card{title:"Synthetic action".into(),hint:String::new(),icon:None,action:Some(Command::Clipboard)}];
+            show_forecast(owner,chrome::Anchor{point:POINT{x:400,y:650},side:super::super::DockSide::Bottom,dark:false,transparency:30},View{title:"Weather fallback".into(),hint:"Synthetic only".into(),cards,metrics:None},forecast);
+            let popup=window(owner).unwrap();let accessible=super::super::control_access::get(popup);assert!(!accessible.is_null());
+            let old=PANE.with(|s|{let mut s=s.borrow_mut();let p=s.as_mut().unwrap();assert!(p.forecast.is_some(),"initial native renderer must work before fault injection");p.index=Some(2);p.pressed=Some(2);p.pressed_point=Some(POINT{x:12,y:12});p.access_token});
+            super::super::forecast_card::fixture_fail_next();
+            PANE.with(|s|{let mut s=s.borrow_mut();let p=s.as_mut().unwrap();p.paint();assert!(p.forecast.is_none());assert_eq!(p.pinned(),0);assert_ne!(old,p.access_token);assert!(p.index.is_none()&&p.pressed.is_none()&&p.pressed_point.is_none());assert!(p.layer.pixels().chunks_exact(4).all(|p|p[..3]!=[255,0,255]),"partial native magenta pixels must not survive fallback");assert!(p.present());});
+            assert_eq!(SendMessageW(popup,super::super::control_access::CHOOSE,2,old as isize),0,"old illustrated layout must not execute against the new list");
+            assert_eq!(super::super::control_access::probe(accessible,fixture_access_count(owner).unwrap(),0,0),0);
+            close_for(owner);assert_eq!(super::super::control_access::probe(accessible,0,0,3),0);super::super::control_access::release(accessible);
+            println!("FLUIDWIN_FORECAST_FALLBACK partial_pixels=REMOVED actual_glass=REPAINTED native_canvas=RELEASED full_text_list=RESTORED old_access_action=REFUSED msaa_bounds=VERIFIED");
+        }
+    }
+    #[cfg(target_env="msvc")]
+    #[test]#[ignore="hosted File Shelf images/paging/lifetime/accessibility; synthetic files only, no Shell file operations"]
+    fn native_shelf_grid_pages_all_references_and_releases_images(){
+        if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true"){return;}
+        unsafe{
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let root=std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());
+            let path=root.join(format!("shelf-thumbnail-fixture-{}.png",std::process::id()));
+            let pixels=image::RgbaImage::from_fn(240,160,|x,y|if x<120{image::Rgba([30,80,230,255])}else if y<80{image::Rgba([240,150,30,255])}else{image::Rgba([60,210,100,255])});
+            pixels.save(&path).unwrap();
+            let owner=CreateWindowExW(WS_EX_TOOLWINDOW,wide("STATIC").as_ptr(),wide("Shelf grid fixture").as_ptr(),WS_POPUP,10,10,300,80,ptr::null_mut(),ptr::null_mut(),GetModuleHandleW(ptr::null()),ptr::null());
+            assert!(!owner.is_null());
+            for (pass,dark) in [true,false].into_iter().enumerate(){
+                let mut cards=vec![
+                    Card{icon:None,title:"Add files…".into(),hint:String::new(),action:Some(Command::Shelf(super::super::shelf::Action::Add))},
+                    Card{icon:None,title:"Drag all out".into(),hint:String::new(),action:None},
+                    Card{icon:None,title:"Clear shelf".into(),hint:String::new(),action:Some(Command::Shelf(super::super::shelf::Action::Forget(None)))}];
+                for id in 1..=200{
+                    cards.push(Card{icon:None,title:format!("Tệp {id} – 文件.png"),hint:path.to_string_lossy().into(),action:Some(Command::Shelf(super::super::shelf::Action::Item(id)))});
+                }
+                show_shelf(owner,chrome::Anchor{point:POINT{x:500,y:650},side:super::super::DockSide::Bottom,dark,transparency:30},View{title:"File Shelf · 200".into(),hint:"Synthetic thumbnails · no file operations".into(),cards,metrics:None});
+                let (popup,tag,per_page)=PANE.with(|s|{let s=s.borrow();let p=s.as_ref().unwrap();assert!(p.shelf);assert!(p.per_page<=6);(p.hwnd,p.tag,p.per_page)});
+                let started=std::time::Instant::now();
+                loop{
+                    let mut msg:MSG=mem::zeroed();while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
+                    if super::super::shelf_previews::image(1).is_some(){break;}
+                    assert!(started.elapsed()<std::time::Duration::from_secs(20),"Shell thumbnail callback did not publish");std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let image=super::super::shelf_previews::image(1).unwrap();
+                assert!(image.width>0&&image.height>0&&image.width<=120&&image.height<=120);
+                assert!(image.pixels.chunks_exact(4).all(|p|p[..3].iter().all(|&c|c<=p[3])));
+                assert!(image.pixels.chunks_exact(4).any(|p|p[3]>0));
+                let patterns=[[230i32,80,30],[30,150,240],[100,210,60]]; // premultiplied BGRA source swatches
+                let content=patterns.into_iter().all(|expected|image.pixels.chunks_exact(4).filter(|p|p[3]>240&&p[..3].iter().zip(expected).all(|(&a,b)|(i32::from(a)-b).abs()<8)).count()>8);
+                println!("FLUIDWIN_SHELF_PNG source_thumbnail={} native_icon_fallback={}",if content{"VERIFIED"}else{"UNAVAILABLE"},!content);
+                assert!(!super::super::shelf_previews::receive(popup,tag.wrapping_add(1)));
+                let mut observed=std::collections::BTreeSet::new();
+                PANE.with(|s|{let mut s=s.borrow_mut();let p=s.as_mut().unwrap();
+                    for page in 0..p.pages(){
+                        p.page=page;
+                        for (i,card) in p.cards().iter().enumerate(){
+                            assert!(std::ptr::eq(*card,p.card(i).unwrap()));
+                            let rect=p.rect(i);assert!(rect.left>=0&&rect.right<=p.layer.size.0&&rect.top>=0&&rect.bottom<=p.layer.size.1);
+                            if let Some(Command::Shelf(super::super::shelf::Action::Item(id)))=card.action.as_ref(){assert!(observed.insert(*id));}
+                        }
+                    }
+                    p.page=0;p.index=None;p.paint();p.present();
+                });
+                assert_eq!(observed.len(),200);
+                let accessible=super::super::control_access::get(popup);assert!(!accessible.is_null());
+                let expected=per_page as u32+5;
+                assert_eq!(super::super::control_access::probe(accessible,expected,0,0),0,"actual COM names, roles, bounds and hit tests");
+                let mut original_bounds:RECT=mem::zeroed();GetWindowRect(popup,&mut original_bounds);
+                SetWindowPos(popup,ptr::null_mut(),original_bounds.left+32,original_bounds.top+12,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
+                assert_eq!(super::super::control_access::probe(accessible,expected,0,0),0,"COM screen bounds must follow actual native movement");
+                SetWindowPos(popup,ptr::null_mut(),original_bounds.left,original_bounds.top,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
+                assert_eq!(super::super::control_access::probe(accessible,expected,1,4),0,"disabled drag-all must reject accessibility action");
+                assert_eq!(super::super::control_access::probe(accessible,expected,3,1),0);
+                let mut selected_message:MSG=mem::zeroed();while PeekMessageW(&mut selected_message,popup,super::super::control_access::SELECT,super::super::control_access::CHOOSE,PM_REMOVE)!=0{DispatchMessageW(&selected_message);}
+                assert_eq!(super::super::control_access::probe(accessible,expected,3,5),0,"selection must reach owner and return through COM");
+                // Native focus can return to Explorer while this shelf remains
+                // available as an incoming IDropTarget.
+                SendMessageW(popup,WM_ACTIVATE,WA_INACTIVE as usize,0);
+                let mut msg:MSG=mem::zeroed();while PeekMessageW(&mut msg,popup,WM_CLOSE,WM_CLOSE,PM_REMOVE)!=0{panic!("Shelf closed while choosing a source file");}
+                if let Some(dir)=std::env::var_os("TUANPC_DESK_STAGE_EVIDENCE"){
+                    windows_sys::Win32::Graphics::Dwm::DwmFlush();let mut bounds:RECT=mem::zeroed();assert_ne!(GetWindowRect(popup,&mut bounds),0);
+                    let (w,h)=(bounds.right-bounds.left,bounds.bottom-bounds.top);let mut layer=Layer::new(w,h).unwrap();let dc=GetDC(ptr::null_mut());
+                    assert_ne!(BitBlt(layer.dc(),0,0,w,h,dc,bounds.left,bounds.top,SRCCOPY|CAPTUREBLT),0);ReleaseDC(ptr::null_mut(),dc);GdiFlush();
+                    let rgba=layer.pixels().chunks_exact(4).flat_map(|p|[p[2],p[1],p[0],255]).collect::<Vec<_>>();
+                    image::save_buffer(std::path::PathBuf::from(dir).join(format!("file-shelf-grid-{pass}.png")),&rgba,w as u32,h as u32,image::ColorType::Rgba8).unwrap();
+                }
+                assert_eq!(super::super::control_access::probe(accessible,expected,3,1),0); // queue an old-page selection
+                SendMessageW(popup,WM_KEYDOWN,VK_END as usize,0);
+                let selected=PANE.with(|s|s.borrow().as_ref().unwrap().index.unwrap());assert_eq!(selected,per_page+2);
+                SendMessageW(popup,WM_KEYDOWN,VK_RIGHT as usize,0);
+                PANE.with(|s|assert_eq!(s.borrow().as_ref().unwrap().page,1));
+                while PeekMessageW(&mut selected_message,popup,super::super::control_access::SELECT,super::super::control_access::CHOOSE,PM_REMOVE)!=0{DispatchMessageW(&selected_message);}
+                PANE.with(|s|assert_eq!(s.borrow().as_ref().unwrap().index,Some(0),"queued old-page accessibility selection must be refused"));
+                let started=std::time::Instant::now();
+                while super::super::shelf_previews::image(1+per_page as u64).is_none(){
+                    let mut msg:MSG=mem::zeroed();while PeekMessageW(&mut msg,ptr::null_mut(),0,0,PM_REMOVE)!=0{TranslateMessage(&msg);DispatchMessageW(&msg);}
+                    assert!(started.elapsed()<std::time::Duration::from_secs(20));std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert!(super::super::shelf_previews::image(1).is_none(),"old-page source image retained");
+                assert_eq!(super::super::control_access::probe(accessible,expected,(per_page+3) as i32,2),0,"actual accessible previous-page action");
+                while PeekMessageW(&mut selected_message,popup,super::super::control_access::SELECT,super::super::control_access::CHOOSE,PM_REMOVE)!=0{DispatchMessageW(&selected_message);}
+                PANE.with(|s|assert_eq!(s.borrow().as_ref().unwrap().page,0));
+                SendMessageW(popup,WM_MOUSEWHEEL,((120u16 as usize)<<16) as usize,0); // first page, then close while extraction may be pending
+                close_for(owner);assert_eq!(IsWindow(popup),0);
+                assert_eq!(super::super::control_access::probe(accessible,0,0,3),0,"retained COM client must disconnect on close");
+                super::super::control_access::release(accessible);
+                assert!(!super::super::shelf_previews::receive(popup,tag));assert!(super::super::shelf_previews::image(1).is_none());
+                assert_eq!(IsWindow(owner),1);
+            }
+            let started=std::time::Instant::now();while !super::super::shelf_previews::idle(){
+                assert!(started.elapsed()<std::time::Duration::from_secs(20));std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            DestroyWindow(owner);std::fs::remove_file(path).unwrap();
+            windows::Win32::System::Ole::OleUninitialize();
+            println!("FLUIDWIN_SHELF_GRID actual_Shell_image=PASS six_visible=PASS all_200_paged=PASS keyboard=PASS source_focus_preserved=PASS late_closed_result=REFUSED memory_released=PASS MSAA_names_roles_bounds_hit_selection=PASS MSAA_disabled_stale=REFUSED MSAA_page_action=PASS MSAA_disconnected=PASS real_drag=NOT_INJECTED");
+        }
+    }
     #[test]
     #[ignore = "native layered popup presentation; run individually in CI"]
     fn native_popup_has_its_first_layer_before_pumping_input(){

@@ -221,6 +221,10 @@ pub(crate) fn follow_dock(anchor:DockAnchor){
         unsafe{PostMessageW(target,FOLLOW_DOCK,w,l);}
     }
 }
+pub(crate) fn dismiss_for_dock_move(){
+    let target=VISIBLE_START.load(std::sync::atomic::Ordering::Relaxed) as HWND;
+    if !target.is_null(){unsafe{PostMessageW(target,WM_CLOSE,0,0);}}
+}
 const START_TWEEN:usize=11;
 thread_local!{static START_MOTION:Cell<Option<super::motion::Tween>>=const{Cell::new(None)};}
 
@@ -251,7 +255,7 @@ unsafe fn place(hwnd:HWND){
         let (mut x,mut y)=m.anchor.position(m.work,w,h,chrome::scale(m.dock_dpi,chrome::PANEL_GAP));
         if let Some(t)=START_MOTION.get(){
             let shift=(chrome::scale(m.dock_dpi,14) as f32*(1.0-t.openness())).round() as i32;
-            match m.anchor.side{crate::dock::DockSide::Bottom=>y+=shift,crate::dock::DockSide::Left=>x-=shift,crate::dock::DockSide::Right=>x+=shift}
+            match m.anchor.side{crate::dock::DockSide::Bottom=>y+=shift,crate::dock::DockSide::Top=>y-=shift,crate::dock::DockSide::Left=>x-=shift,crate::dock::DockSide::Right=>x+=shift}
         }
         Some((RECT{left:x,top:y,right:x+w,bottom:y+h},m.dock_dpi,m.anchor.side,m.dark))
     });
@@ -269,6 +273,12 @@ unsafe fn place(hwnd:HWND){
         }
     }
     if IsWindowVisible(hwnd)!=0{sync_shadow(hwnd,r,dpi,side,dark);}
+}
+pub(crate) fn corners_changed(){
+    let geometry=START.with(|s|{let s=s.borrow();let m=s.as_ref()?;Some((m.hwnd,px(m.frame.width,m.scale),px(m.view.flow.height,m.scale),m.dock_dpi))});
+    if let Some((hwnd,w,h,dpi))=geometry{unsafe{
+        CORNERS.with(|s|s.replace(None));chrome::start_frame(hwnd,w,h,dpi);place(hwnd);InvalidateRect(hwnd,ptr::null(),0);
+    }}
 }
 unsafe fn sync_shadow(hwnd:HWND,rect:RECT,dpi:u32,side:crate::dock::DockSide,dark:bool){
     SHADOW.with(|s|chrome::PanelShadow::sync(&mut s.borrow_mut(),hwnd,ptr::null_mut(),rect,dpi,side,dark));
@@ -773,9 +783,12 @@ unsafe fn entry_menu(hwnd:HWND,tile:Tile,mut at:POINT){
     let edit=pin_change(&entry);
     let text=if matches!(&edit,Some(crate::dock::Edit::Unpin(_))){"Bỏ ghim khỏi Dock và Start"}else{"Ghim vào Dock và Start"};
     let location=entry.path.is_absolute()&&entry.path.file_name().is_some();
-    let actions=if location{vec!["Mở ứng dụng",text,"Mở vị trí tệp"]}else{vec!["Mở ứng dụng",text]};
+    let mut actions=if location{vec!["Mở ứng dụng",text,"Mở vị trí tệp"]}else{vec!["Mở ứng dụng",text]};
+    let shell=super::app_menu::available(&entry);let shell_command=actions.len() as u32+1;
+    if shell{actions.push(super::localized("Lệnh ứng dụng Windows…","Windows app commands…","Windows 应用命令…"));}
     ClientToScreen(hwnd,&mut at);
     match action_menu(hwnd,at,&actions,0){
+        id if shell&&id==shell_command=>{MENU.set(true);super::app_menu::show(hwnd,at,&entry);MENU.set(false);},
         1=>launch(hwnd,entry,true),
         2=>if let Some(edit)=edit{PIN_EDIT.with(|p|p.replace(Some(edit)));},
         3 if location=>{
@@ -1153,7 +1166,7 @@ mod tests {
                     m.all=fixtures.iter().map(|(name,path)|Entry{name:(*name).into(),path:path.clone(),kind:"Application",detail:String::new()}).collect();
                     for (_,path) in &fixtures{
                         for size in [px(GRID_ICON,m.scale).max(16),px(LIST_ICON,m.scale).max(16)]{
-                            m.icons.insert((path.clone(),size),extract_icon(path,size));
+                            m.icons.insert((path.clone(),size),extract_icon(path,size,true));
                         }
                     }
                     assert!(m.icons.values().any(Option::is_some),"real Shell icon at least once in evidence");

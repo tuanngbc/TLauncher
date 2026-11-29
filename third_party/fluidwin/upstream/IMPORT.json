@@ -1,0 +1,158 @@
+{
+  "repository": "https://github.com/clooudfn/FluidWin",
+  "commit": "2f773a8733b84c7dbee88fff6628d14e9ac802b9",
+  "license": "MIT",
+  "hash_note": "Git blob IDs identify canonical original source; worktree SHA-256 records the original CRLF checkout bytes.",
+  "files": [
+    {
+      "path": "osd.h",
+      "source_git_blob": "dee1ff8ed0946061e0ce5c515a83937ea7b4c7cd",
+      "source_worktree_sha256": "ed363d9629e8a567e3f5ebe3180150770881684ba6b38e680906173ef02bdc9b",
+      "local_changes": "Original glass/speaker/bar/mute rendering and 180/220ms entry/exit/1400ms dwell. Scoped UI owner, explicit target monitor, owner 0.70 speed/reduced motion, localized mute label with measured width, transparent hit test, ticketed close notification. Frame timer stops when settled, one-shot timer expires dwell, HWND/font/D2D freed after hide/close. Called only after confirmed existing master-volume UI actions; no audio or input hook code. Global volume keys and battery/headphone notices remain incomplete."
+    },
+    {
+      "path": "stampa.h",
+      "source_git_blob": "14a2a476aa4f51046fd1ac4f9d957bcfc639c3b2",
+      "source_worktree_sha256": "290f9e18a7b2581551e6c8ae955832d62a85ff8310c0685c735217f3b132d4ca",
+      "local_changes": "None. Original refcounted PrintWindow callback, per-HWND admission and pixel handoff reused by static_capture_bridge. The adapter adds one global permit retained until the native callback completes; no original application entry point or permanent worker."
+    },
+    {
+      "path": "widget.h",
+      "source_git_blob": "5a1628bdb1006b73c822f47332f7477fc47d27f3",
+      "source_worktree_sha256": "9c541a24e2cb54ed4c1036496e8ba4d22e602c33dfb1086905e60c045c542df5",
+      "local_changes": "Friend adapter and extraction of the original pure RSS loop into notizieDaXml, retaining CDATA/entity/Unicode and native publication-time conversion. News bridge bounds strings; existing Rust HTTPS library owns scoped transport. Dati is never constructed: no FluidWin registry, weather fetch, permanent worker or polling owner is started. Original weather and geocoding remain separate incomplete integrations."
+    },
+    {
+      "path": "notifiche.h",
+      "source_git_blob": "9d57c5b3856e02ec4f8cc5830f3a013593e9d278",
+      "source_worktree_sha256": "b0490f426055b9ebc136ffde91b7fc30b798d06921cb4b9ddc8c5146dfeda6ca",
+      "local_changes": "Scoped reader destructor before WinRT teardown, bounded text/element reads, cancel timed-out async read, recheck revoked permission, propagate dismissal HRESULT. notifications_bridge revalidates ID/time/AUMID before an explicit single dismissal. No permission prompt, policy/banner writer or background listener is started."
+    },
+    {
+      "path": "calendario.h",
+      "source_git_blob": "cc332bee53ce8724617a59e32dba4566f2654b4f",
+      "source_worktree_sha256": "39913fcb3f6c60ec573bc59d47bcf366a03c9cb3afb56886ca33e207f49d967e",
+      "local_changes": "Original Windows CALID mapping, System32 ICU loader and month/date formatting. Adds ucal_add month navigation, Chinese date/era ordering and optional fixed instant for hosted fixtures; retains original scoped calendar/formatter cleanup. No system locale/clock writes or extra thread."
+    },
+    {
+      "path": "onda.h",
+      "source_git_blob": "7fee896cb950118ef1119ad71ece411d6d129af6",
+      "source_worktree_sha256": "d7d52d6eddf6b9abf4ec58918857a8c5b8413f2924c077525f4b8860bca4d18b",
+      "local_changes": "None beyond Git newline normalization; wave_bridge.cpp uses original shader/Costanti only. Original permanent thread/device class is never instantiated."
+    },
+    {
+      "path": "destro.h",
+      "source_git_blob": "a8402a8ccb271e445c3461db68ce5991a3a78f48",
+      "source_worktree_sha256": "6925576d52b55863d6eff5cd74ed7651ca55519c6b078a293d0f9745b7a7250e",
+      "local_changes": "Forward IContextMenu2/3 messages in the scoped fallback; caller vi/en/zh label for the upstream-inserted Run as administrator command, preserving canonical Shell-owned labels"
+    },
+    {
+      "path": "menu.h",
+      "source_git_blob": "a12409ee6996c890a554d8466a4d34f9da43d2f1",
+      "source_worktree_sha256": "3149d2aeec61586c37c6075ecbd532657d7a4b21127f23caf79ae24784d3bda1",
+      "local_changes": "Scoped Shell message route and native owner-draw/submenu fallback; same Dock-thread vi/en/zh DirectWrite locale and global motion-speed/reduced-motion policy; QPC timing for original entrance/close/expansion curves; scoped MSAA popup/menu-item/disabled/checked/submenu state, screen bounds, select/action and disconnected lifetime using the existing accessibility snapshot provider"
+    },
+    {
+      "path": "condividi.h",
+      "source_git_blob": "bf92dbecbc23b8571ff4c0e5c1a6b28194e628ae",
+      "source_worktree_sha256": "b03493049a8112948c3f91818698d464c3463996e634b043dc654c4e6c26d972",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "fabbriche.h",
+      "source_git_blob": "e240949dd83557cfd3fa45bf9933f38c918e609c",
+      "source_worktree_sha256": "3edfdb8eec66b45795f1ed51a60629437b895e1ca51472b1dd8b29646e5419a9",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "raggio.h",
+      "source_git_blob": "037ac1eb57705a9fecf7dc7d1f5fa22a5e50f7a1",
+      "source_worktree_sha256": "a289088cf7e88b65edcf9d8a1114f1923946fe1430cf2ebe4e72e97babd4aefa",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "testi.h",
+      "source_git_blob": "87694b529e4e729da391d8ed7bccdba0f0658648",
+      "source_worktree_sha256": "d98f422ab6b82528a28b46e7d347bf5a91ebeb4e9813746a7293d3b26bd58364",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "traduzioni.h",
+      "source_git_blob": "36c25315b350ee6189a318b0a944563f46918500",
+      "source_worktree_sha256": "0efc1c13cc0565c00a1f02d591e4d8ed142fd2fb063ecb47fd5d49468745081f",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "pool.h",
+      "source_git_blob": "378910e1ca7c423249aa34b2575059081e3abe32",
+      "source_worktree_sha256": "730568ff01ba6769f78ea969ec962d0e8853a0e1109153e5780f4901a135e2f2",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "altrui.h",
+      "source_git_blob": "318efd29447319018fe8666785c2afa0850eec5d",
+      "source_worktree_sha256": "7a9544658e5d0259d6f7bc03d88aa5adfd015a9a29720dd276b48312a95966d6",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "mixer.h",
+      "source_git_blob": "4ed30e0415efa40477136a385cc313c7e62b1ff4",
+      "source_worktree_sha256": "d57b052df12df8c2e5f7fa8ff8e1026e01c8ebc0745c405dfaeaa9f9e142c733",
+      "local_changes": "Release device enumerator in destructor; disable copies of COM owners; propagate endpoint/session setter failures"
+    },
+    {
+      "path": "sistema.h",
+      "source_git_blob": "4292ad2c874d5b0024a6a9e806bcd46ae6d31a2c",
+      "source_worktree_sha256": "68c679ab949975ac596dca891330fbf19486857f29953b60d07f7ec73b390a74",
+      "local_changes": "None beyond Git newline normalization"
+    },
+    {
+      "path": "jumplist.h",
+      "source_git_blob": "587961f986fe55053f20cca5d68f728d9a4546e3",
+      "source_worktree_sha256": "551845c373e46a3b3cc507945667e45a491bd36b991eea715e179b659ced0037",
+      "local_changes": "On-demand one-shot index read using the original parser/cache/matcher; no permanent watcher thread"
+    },
+    {
+      "path": "pila.h",
+      "source_git_blob": "217daf7db351273e3771ad8b6e126b2369cf0ea8",
+      "source_worktree_sha256": "29e79ee91f339e0f1c801354f07a509f1d5c9e6c1a0e174e263c606303910242",
+      "local_changes": "Deterministic cleanup, cancel stale thumbnail work, keyboard operation and localized labels; bounded local folder read"
+    },
+    {
+      "path": "vetro.h",
+      "source_git_blob": "cb5c830156bf30dab456e1d84975eafe9b8817b6",
+      "source_worktree_sha256": "0808bda50d5590efd16af7ebfafe2c3fcc87d4e7d95e246ca7a1ae569f0e82a9",
+      "local_changes": "Use existing UI timers without the upstream permanent heartbeat thread; owner motion-speed callback"
+    },
+    {
+      "path": "anteprime.h",
+      "source_git_blob": "b246f40b974d6b7a27b362beb5c06518b2b0a7d7",
+      "source_worktree_sha256": "79d476d8ec8187dc2e8fb809c99e7a1a72f5d4bb7dc9dac9ccb68ab66223c238",
+      "local_changes": "Scoped HWND/timer/DWM teardown; caller motion speed, reduced motion and vi/en/zh labels; read-only fixture inspection"
+    },
+    {
+      "path": "comodita.h",
+      "source_git_blob": "8ccd6830ffdc81871e0930c2b53c11cca5cdab17",
+      "source_worktree_sha256": "5421c9d05376c7ac49e882d06917c8b033effd584db38c019fa4d573199d7c66",
+      "local_changes": "Propagate SetThreadExecutionState failure; integrate only awake/countdown through existing Dock UI thread, preserve notification-silence functions for later notification owner"
+    },
+    {
+      "path": "musica.h",
+      "source_git_blob": "637f46fd8db84217ff130be393c82a3a6b2da6e4",
+      "source_worktree_sha256": "2c93a6c14e728b33b188bc001e38f0d30f4aa42eac2fa607b41abbcfde4d2963",
+      "local_changes": "On-demand one-shot reads/commands without original background thread; scoped manager cleanup, per-instance retry, identity and async boolean-result checks"
+    },
+    {
+      "path": "panoramica.h",
+      "source_git_blob": "6542f44f7ceaa7f5ea5a510808f3e87285489602",
+      "source_worktree_sha256": "2305647f1b5ae79beef74ffcec7623d8be69e3633b734771cca544c4c17888a0",
+      "local_changes": "Scoped overlay/font/DWM teardown; selected monitor, caller motion policy, bounded source revalidation and external identity-checked activation"
+    },
+    {
+      "path": "affianca.h",
+      "source_git_blob": "392b6c61c62ed14c2e887919f1b5878ec36da0b9",
+      "source_worktree_sha256": "5902107ef9f991a32f2d627d415c671be69f33dd4e9bd8236febe362ad0f50cf",
+      "local_changes": "Compile only layout/geometry without global Snap-policy writers; scoped panel destruction; keyboard selection and localized names/actions; scoped native MSAA adapter; owner speed/reduced motion; no redraw at rest"
+    }
+  ]
+}
