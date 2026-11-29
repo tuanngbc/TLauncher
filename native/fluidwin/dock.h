@@ -4976,7 +4976,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     {ViewBinding binding(*this,&view);bar=ciCollapsedBounds();}
     const int mid=(bar.left+bar.right)/2,y=(bar.top+bar.bottom)/2;
     SetWindowLongPtrW(backdrop,GWLP_USERDATA,-1);
-    SetWindowPos(backdrop,HWND_TOP,mid-240,y-70,480,120,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    SetWindowPos(backdrop,HWND_NOTOPMOST,mid-240,y-70,480,120,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     RedrawWindow(backdrop,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
     DwmFlush();
     HDC screen=GetDC(nullptr);
