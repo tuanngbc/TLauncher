@@ -4,6 +4,7 @@
 #include "tlauncher_identity.h"
 #include "tlauncher_identity.h"
 #include "vetro.h"
+#include "motion.h"
 #include "testi.h"
 #include "cursori.h"
 #include "pool.h"
@@ -35,7 +36,8 @@ struct Valori {
     int dockBarInset=3,dockBarAlignment=1,dockBarOffset=50,dockBarRadius=4,dockCornerRadius=-1,dockCustomRadius=12;
     bool dockBarFullscreen=false;
     bool spotlightEnabled=true,spotlightAltSpace=true;
-    bool spotlightAnimation=true;
+    bool spotlightAnimation=true,fullscreenWave=false;
+    int motionPolicy=0;
     int spotlightAnimationSpeed=70,launcherAnimationSpeed=70;
     int spotlightMode=1,spotlightCompactTint=100,spotlightFullscreenTint=100;
     shortcuts::Key spotlightShortcut{},stageShortcut{MOD_CONTROL|MOD_ALT|MOD_WIN,'S'};
@@ -186,6 +188,8 @@ inline void carica() {
     if (v.avvio && comandoRegistrato() != comandoAvvio()) impostaAvvio(true);
     for(size_t i=0;i<v.clocks.size();++i)v.clocks[i]=readClock(i);
     v.gelatina = leggiDword(L"Gelatina", 1); v.genio = leggiDword(L"Genio", 1); v.chiusura = leggiDword(L"Chiusura", 1);
+    v.motionPolicy=int(std::min<DWORD>(leggiDword(L"MotionPolicy",0),2));
+    v.fullscreenWave=leggiDword(L"FullscreenSpotlightWave",0)!=0;
     v.apertura = leggiDword(L"Apertura", 1); v.onda = leggiDword(L"OndaRicerca", 1);
     v.riduzione = leggiDword(L"Riduzione", 0) == 1 ? 1 : 0;
     { const DWORD a = leggiDword(L"Angoli", 0); v.angoli = a <= 2 ? (int)a : 0; }
@@ -303,7 +307,7 @@ inline void salva() {
     scriviDword(L"StagePeekDelay",v.stage.peekDelay); scriviDword(L"StagePeekSize",v.stage.peekSize);
     scriviDword(L"StageEdgeGap",v.stage.edgeGap); scriviTesto(L"StageDisplay",v.stage.display);
     scriviDword(L"Gelatina", v.gelatina); scriviDword(L"Genio", v.genio); scriviDword(L"Chiusura", v.chiusura);
-    scriviDword(L"Apertura", v.apertura); scriviDword(L"OndaRicerca", v.onda); scriviDword(L"Riduzione", (DWORD)v.riduzione); scriviDword(L"Angoli", (DWORD)v.angoli);
+    scriviDword(L"MotionPolicy",v.motionPolicy); scriviDword(L"Apertura", v.apertura); scriviDword(L"OndaRicerca", v.onda); scriviDword(L"FullscreenSpotlightWave",v.fullscreenWave); scriviDword(L"Riduzione", (DWORD)v.riduzione); scriviDword(L"Angoli", (DWORD)v.angoli);
     scriviDword(L"Volume", v.volume); scriviDword(L"AngoloPanoramica", v.angolo); scriviDword(L"WinTab", v.winTab);
     scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
     scriviDword(L"NotchEnabled", v.notchEnabled);
@@ -580,7 +584,7 @@ public:
                 if(beginScroll(x,y))return true;
                 const int z = zonaIn(x,y);
                 if (z >= Z_CURSORE && z < Z_CURSORE + (int)cursori.size()) {
-                    trascina = focusedSlider = z - Z_CURSORE; dragOriginal=valori().*(cursori[trascina].campo); SetCapture(v.fin); valoreDa(trascina, (float)GET_X_LPARAM(l));
+                    trascina = focusedSlider = z - Z_CURSORE; dragOriginal=cursori[trascina].value(valori()); SetCapture(v.fin); valoreDa(trascina, (float)GET_X_LPARAM(l));
                 }
                 return true;
             }
@@ -594,7 +598,7 @@ public:
             case WM_KILLFOCUS:if(captureListening>=0){captureListening=-1;disegna();}return true;
             case WM_KEYDOWN:
                 if(w==VK_ESCAPE&&trascina>=0){
-                    valori().*(cursori[trascina].campo)=dragOriginal;
+                    cursori[trascina].value(valori())=dragOriginal;
                     trascina=-1;ReleaseCapture();if(cambiato)cambiato();disegna();return true;
                 }
                 if(w==VK_TAB){
@@ -608,7 +612,7 @@ public:
                     const auto& c=cursori[focusedSlider];
                     if(w==VK_RETURN){clic(Z_NUMBER+focusedSlider);return true;}
                     if(w==VK_LEFT||w==VK_RIGHT){
-                        auto& value=valori().*(c.campo);
+                        auto& value=c.value(valori());
                         value=std::clamp(value+(w==VK_LEFT?-c.passo:c.passo),c.min,c.max);
                         salva();if(cambiato)cambiato();disegna();return true;
                     }
@@ -766,8 +770,10 @@ private:
          L"La finestra si rimpicciolisce e svanisce sul posto", L"The window shrinks and fades away in place", &Valori::chiusura, S_ANIMAZIONI},
         {L"Affiancamento di TLauncher", L"TLauncher snapping",
          L"Bordi dello schermo e Win+frecce, al posto dello Snap di Windows", L"Screen edges and Win+arrows, instead of Windows Snap", &Valori::affianca, S_ANIMAZIONI},
-        {L"Onda di luce della ricerca", L"Search light wave",
-         L"I bordi dello schermo si accendono di colori", L"The edges of the screen light up with color", &Valori::onda, S_ANIMAZIONI},
+        {L"Onda Spotlight compatto", L"Compact Spotlight light wave",
+         L"Illumina i bordi dello schermo", L"Light up the screen edges", &Valori::onda, S_SPOTLIGHT},
+        {L"Onda Spotlight a schermo intero", L"Fullscreen Spotlight light wave",
+         L"Illumina i bordi dello schermo", L"Light up the screen edges", &Valori::fullscreenWave, S_SPOTLIGHT},
         {L"Dynamic Notch", L"Dynamic Notch",
          L"Abilita o disabilita completamente", L"Enable or disable completely", &Valori::notchEnabled, S_NOTCH},
         {L"Sempre visibile", L"Show always",
@@ -812,8 +818,21 @@ private:
     struct Zona { D2D1_RECT_F r; int id; };
     std::vector<Zona> zone;
     // cursori (valori con un minimo e un massimo): 500+i. Il dock cambia mentre si trascina; si salva quando si lascia
-    struct Cursore { const wchar_t *nome, *name, *spiega, *explain, *unita; int Valori::*campo; int min, max, passo; int sezione; int initial=0; };
-    const std::vector<Cursore> cursori = {
+    struct Cursore { const wchar_t *nome, *name, *spiega, *explain, *unita; int Valori::*campo; int min, max, passo; int sezione; int initial=0;
+        int clock=-1, slot=-1;
+        int stage::Settings::*stageField=nullptr;
+        int& value(Valori& v) const {
+            if(campo)return v.*campo;
+            if(stageField)return v.stage.*stageField;
+            auto& c=v.clocks[clock];
+            if(slot==0)return c.scale;
+            if(slot==1)return c.opacity;
+            if(slot<8)return c.lineOffsets[slot-2];
+            return c.lineOpacity[slot-8];
+        }
+    };
+    const std::vector<Cursore> cursori = []{
+        std::vector<Cursore> rows{
         {L"Lunghezza barra",L"Collapsed bar length",L"",L"",L" px",&Valori::dockBarLength,32,320,4,S_DOCK,64},
         {L"Spessore barra",L"Collapsed bar thickness",L"",L"",L" px",&Valori::dockBarThickness,2,32,1,S_DOCK,4},
         {L"Opacità barra",L"Collapsed bar opacity",L"",L"",L"%",&Valori::dockBarOpacity,20,100,5,S_DOCK,80},
@@ -833,7 +852,32 @@ private:
         {L"Velocità Start",L"Start Menu speed",L"",L"",L"%",&Valori::launcherAnimationSpeed,25,200,1,S_START,70},
         {L"Opacità compatto",L"Compact background opacity",L"",L"",L"%",&Valori::spotlightCompactTint,0,100,1,S_SPOTLIGHT,100},
         {L"Opacità schermo intero",L"Fullscreen background opacity",L"",L"",L"%",&Valori::spotlightFullscreenTint,0,100,1,S_SPOTLIGHT,100},
-    };
+        {L"Dimensione pulsante Start",L"Start button size",L"",L"",L"%",&Valori::startScale,50,100,1,S_DOCK,100},
+        {L"Altezza delle carte",L"Card height",L"",L"",L" px",nullptr,72,240,1,S_STAGE,stage::Settings{}.height,-1,-1,&stage::Settings::height},
+        {L"Spaziatura",L"Spacing",L"",L"",L" px",nullptr,4,40,1,S_STAGE,stage::Settings{}.spacing,-1,-1,&stage::Settings::spacing},
+        {L"Opacità",L"Opacity",L"",L"",L"%",nullptr,30,100,1,S_STAGE,stage::Settings{}.opacity,-1,-1,&stage::Settings::opacity},
+        {L"Distanza dal bordo",L"Edge gap",L"",L"",L" DIP",nullptr,0,100,1,S_STAGE,stage::Settings{}.edgeGap,-1,-1,&stage::Settings::edgeGap},
+        {L"Larghezza riservata",L"Reserved width",L"",L"",L" DIP",nullptr,160,600,1,S_STAGE,stage::Settings{}.reserveWidth,-1,-1,&stage::Settings::reserveWidth},
+        {L"Opacità sfondo barra",L"Rail background opacity",L"",L"",L"%",nullptr,0,100,1,S_STAGE,stage::Settings{}.railOpacity,-1,-1,&stage::Settings::railOpacity},
+        {L"Opacità sfondo carta",L"Card background opacity",L"",L"",L"%",nullptr,0,100,1,S_STAGE,stage::Settings{}.cardOpacity,-1,-1,&stage::Settings::cardOpacity},
+        {L"Attesa anteprima",L"Preview delay",L"",L"",L" ms",nullptr,100,2000,10,S_STAGE,stage::Settings{}.peekDelay,-1,-1,&stage::Settings::peekDelay},
+        {L"Dimensione anteprima",L"Preview size",L"",L"",L" px",nullptr,240,1200,1,S_STAGE,stage::Settings{}.peekSize,-1,-1,&stage::Settings::peekSize},
+        };
+        for(int clock=0;clock<2;++clock){
+            const wchar_t* offsets[]={L"Time X",L"Time Y",L"Weekday X",L"Weekday Y",L"Date X",L"Date Y"};
+            const wchar_t* opacity[]={L"Time opacity",L"Weekday opacity",L"Date opacity"};
+            rows.push_back({L"Scala",L"Scale",L"",L"",L"%",nullptr,50,200,1,S_CLOCKS,100,clock,0});
+            rows.push_back({L"Opacità",L"Opacity",L"",L"",L"%",nullptr,5,100,1,S_CLOCKS,72,clock,1});
+            for(int line=0;line<3;++line){
+                for(int axis=0;axis<2;++axis){
+                    const int at=line*2+axis;
+                    rows.push_back({offsets[at],offsets[at],L"",L"",L" DIP",nullptr,-160,160,1,S_CLOCKS,0,clock,at+2});
+                }
+                rows.push_back({opacity[line],opacity[line],L"",L"",L"%",nullptr,0,100,1,S_CLOCKS,100,clock,line+8});
+            }
+        }
+        return rows;
+    }();
     static constexpr int Z_CURSORE = 500, Z_NUMBER=6600, Z_DEFAULT=6700;
     int focusedSlider=-1, dragOriginal=0;
     std::vector<D2D1_RECT_F> binari = std::vector<D2D1_RECT_F>(cursori.size());   // dove si e' disegnato ogni cursore
@@ -843,8 +887,8 @@ private:
         const Cursore& c = cursori[i]; const D2D1_RECT_F& b = binari[i];
         const float p = std::clamp((x - b.left) / std::max(1.0f, b.right - b.left), 0.0f, 1.0f);
         const int val = std::clamp((int)std::lround((c.min + p * (c.max - c.min)) / c.passo) * c.passo, c.min, c.max);
-        if (val == valori().*(c.campo)) return;
-        valori().*(c.campo) = val;
+        if (val == c.value(valori())) return;
+        c.value(valori()) = val;
         if (cambiato) cambiato();
         disegna();
     }
@@ -1054,7 +1098,7 @@ private:
             const bool reset=id>=Z_DEFAULT;
             const int i=id-(reset?Z_DEFAULT:Z_NUMBER);
             const auto& control=cursori[i];focusedSlider=i;
-            auto& current=valori().*(control.campo);
+            auto& current=control.value(valori());
             int next=control.initial;
             if(!reset){
                 auto input=std::to_wstring(current);
@@ -1090,6 +1134,10 @@ private:
                 MessageBoxW(v.fin,testi::t(L"Scorciatoia già in uso. La combinazione precedente rimane attiva.",L"Shortcut is already in use. The previous combination remains active."),L"TLauncher",MB_OK|MB_ICONINFORMATION);return;
             }
             if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id==6399){
+            auto& config=valori();config.motionPolicy=(config.motionPolicy+1)%3;
             salva();if(cambiato)cambiato();disegna();return;
         }
         if(id>=6317&&id<=6320){
@@ -1554,10 +1602,12 @@ private:
             y += 60 * d;
         };
         if(sezione==S_ANIMAZIONI){
-            BOOL motion=TRUE;
-            if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0)&&!motion)
-                riga(clockText(L"Windows đang tắt hiệu ứng chuyển động",L"Windows motion effects are disabled"),
-                     clockText(L"TLauncher giữ nguyên tùy chọn trợ năng của Windows.",L"TLauncher respects the Windows accessibility preference."));
+            aggiungiZona({L,y,R,y+54*d},6399);
+            const auto policy=valori().motionPolicy;
+            riga(clockText(L"Chính sách chuyển động",L"Motion policy"),
+                policy==1 ? clockText(L"Hiệu ứng riêng của TLauncher",L"TLauncher effects independently of Windows") :
+                policy==2 ? clockText(L"Tắt hiệu ứng TLauncher",L"TLauncher effects off") :
+                clockText(L"Theo cài đặt Windows",L"Follow Windows settings"));
         }
         for (size_t i = 0; i < voci.size(); i++) {
             if (voci[i].sezione != sezione) continue;
@@ -1741,9 +1791,8 @@ private:
             }
         }
         // cursori della sezione: nome e spiegazione a sinistra, binario a destra, il valore accanto
-        for (size_t i = 0; i < cursori.size(); i++) {
+        auto drawSlider=[&](size_t i){
             const Cursore& c = cursori[i];
-            if (c.sezione != sezione) continue;
             const int id = Z_CURSORE + (int)i;
             const D2D1_RECT_F r = {L, y, R, y + 54 * d};
             riquadro(r, sopra == id || trascina == (int)i);
@@ -1752,7 +1801,7 @@ private:
             v.testo(testi::t(c.spiega, c.explain), fSotto, {r.left + 16 * d, r.top + 28 * d, x0 - 16 * d, r.top + 48 * d}, tenueS);
             binari[i] = {x0, cy - 12 * d, x1, cy + 12 * d};
             aggiungiZona({x0 - 10 * d, r.top, x1 + 10 * d, r.bottom}, id);
-            const int val = valori().*(c.campo);
+            const int val = c.value(valori());
             const float p = (val - c.min) / (float)(c.max - c.min), xm = x0 + (x1 - x0) * p;
             v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.18f * (float)e) : D2D1::ColorF(0, 0, 0, 0.12f * (float)e));
             v.rt->FillRoundedRectangle({{x0, cy - 2 * d, x1, cy + 2 * d}, 2 * d, 2 * d}, v.pen);
@@ -1771,7 +1820,9 @@ private:
             v.testo(testi::isola(std::to_wstring(val)+c.unita),fCentro,input,inkS);
             v.testo(L"↺",fCentro,reset,inkS);
             y += 60 * d;
-        }
+        };
+        for(size_t i=0;i<cursori.size();++i)
+            if(cursori[i].sezione==sezione&&cursori[i].clock<0&&!cursori[i].stageField)drawSlider(i);
         if (sezione == S_DOCK) {
             auto choices=[&](int id,const wchar_t* title,const auto& labels,int selected) {
                 v.testo(title,fVoce,{L+16*d,y,R-16*d,y+28*d},inkS);
@@ -1795,9 +1846,6 @@ private:
             }
             const std::array start{L"Windows",L"TLauncher",clockText(L"Chọn ảnh",L"Choose image"),clockText(L"Đặt lại",L"Reset")};
             choices(6240,clockText(L"Biểu tượng nút Start",L"Start button artwork"),start,valori().startMode);
-            const std::array size{L"−",L"+"};
-            const auto scale=std::wstring(clockText(L"Kích thước nút Start: ",L"Start button size: "))+std::to_wstring(valori().startScale)+L"%";
-            choices(6244,scale.c_str(),size,-1);
             const std::array position{clockText(L"Đầu",L"Start"),clockText(L"Giữa",L"Center"),clockText(L"Cuối",L"End"),clockText(L"Tùy chỉnh",L"Custom")};
             choices(6204,clockText(L"Vị trí thanh thu nhỏ",L"Collapsed bar alignment"),position,valori().dockBarAlignment);
             const std::array corners{clockText(L"Hệ thống",L"System"),clockText(L"Vuông",L"Square"),clockText(L"Bo ít",L"Small"),clockText(L"Bo vừa",L"Medium"),clockText(L"Bo nhiều",L"Large"),clockText(L"Tùy chỉnh",L"Custom")};
@@ -1952,11 +2000,8 @@ private:
                 v.testo(label,fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);
                 levetta(R-58*d,y+24*d,on?1.f:0.f,(float)e);y+=54*d;
             };
-            auto adjust=[&](const wchar_t* label,int id,int value,const wchar_t* unit) {
-                D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,false);
-                v.testo(label,fVoce,{L+16*d,y,R-170*d,y+48*d},inkS);
-                for(int n=0;n<2;++n){D2D1_RECT_F b{R-(n?42.f:156.f)*d,y+5*d,R-(n?8.f:122.f)*d,y+43*d};aggiungiZona(b,id+n);v.testo(n?L"+":L"−",fCentro,b,inkS);}
-                v.testo(std::to_wstring(value)+unit,fCentro,{R-120*d,y,R-44*d,y+48*d},inkS);y+=54*d;
+            auto stageSlider=[&](int stage::Settings::* member){
+                for(size_t i=0;i<cursori.size();++i)if(cursori[i].stageField==member){drawSlider(i);return;}
             };
             toggle(testi::t(L"Stage Manager",L"Stage Manager"),6000,s.enabled);
             toggle(testi::t(L"Carte prospettiche",L"Perspective cards"),6001,s.perspective);
@@ -1967,29 +2012,29 @@ private:
              v.testo(names[std::clamp(s.monitor,0,3)],fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
             if(s.monitor==3){D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6009);aggiungiZona(r,6009);
                 v.testo(s.display.empty()?testi::t(L"Scegli schermo",L"Choose display"):s.display.c_str(),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
-            adjust(testi::t(L"Altezza delle carte",L"Card height"),6010,s.height,L" px");
-            adjust(testi::t(L"Spaziatura",L"Spacing"),6012,s.spacing,L" px");
-            adjust(testi::t(L"Opacità",L"Opacity"),6014,s.opacity,L"%");
-            adjust(testi::t(L"Distanza dal bordo",L"Edge gap"),6020,s.edgeGap,L" px");
+            stageSlider(&stage::Settings::height);
+            stageSlider(&stage::Settings::spacing);
+            stageSlider(&stage::Settings::opacity);
+            stageSlider(&stage::Settings::edgeGap);
             auto surfaceRow=[&](int id,const wchar_t* label){
                 D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==id);aggiungiZona(r,id);
                 v.testo(label,fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;
             };
             surfaceRow(6002,s.reserve?clockText(L"Stage: luôn hiện, dành chỗ",L"Stage: always visible, reserve workspace"):
                 s.autoHide?clockText(L"Stage: tự ẩn",L"Stage: auto-hide"):clockText(L"Stage: hiển thị nổi",L"Stage: overlay"));
-            if(s.reserve)adjust(clockText(L"Chiều rộng vùng Stage",L"Reserved width"),6030,s.reserveWidth,L" DIP");
+            if(s.reserve)stageSlider(&stage::Settings::reserveWidth);
             surfaceRow(6024,s.background==0?clockText(L"Nền Stage: trong suốt",L"Stage background: transparent"):
                 s.background==1?clockText(L"Nền Stage: kính",L"Stage background: glass"):
                 clockText(L"Nền Stage: màu tùy chỉnh",L"Stage background: custom color"));
-            if(s.background!=0)adjust(clockText(L"Độ đậm nền thanh Stage",L"Rail background opacity"),6025,s.railOpacity,L"%");
-            adjust(clockText(L"Độ đậm nền thẻ",L"Card background opacity"),6027,s.cardOpacity,L"%");
+            if(s.background!=0)stageSlider(&stage::Settings::railOpacity);
+            stageSlider(&stage::Settings::cardOpacity);
             if(s.background==2)surfaceRow(6029,clockText(L"Chọn màu nền Stage",L"Choose Stage background color"));
             toggle(L"Stage Peek",6003,s.peek);
             toggle(testi::t(L"Anteprima dal vivo",L"Live preview"),6004,s.peekLive);
             toggle(testi::t(L"Animazione anteprima",L"Preview animation"),6005,s.peekAnimation);
             toggle(testi::t(L"Clic per attivare",L"Click to activate"),6006,s.clickActivate);
-            adjust(testi::t(L"Ritardo anteprima",L"Peek delay"),6016,s.peekDelay,L" ms");
-            adjust(testi::t(L"Misura anteprima",L"Peek size"),6018,s.peekSize,L" px");
+            stageSlider(&stage::Settings::peekDelay);
+            stageSlider(&stage::Settings::peekSize);
             toggle(testi::t(L"Scorciatoia Stage",L"Stage shortcut"),6023,valori().stageShortcutEnabled);
             {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6022);aggiungiZona(r,6022);v.testo(shortcuts::label(valori().stageShortcut),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
         }
@@ -2005,16 +2050,6 @@ private:
                     else v.testo(value,fSotto,{R-155*d,y,R-12*d,y+42*d},tenueS);
                     y+=48*d;
                 };
-                auto adjust=[&](int id,const wchar_t* name,int number,const wchar_t* unit=L"%") {
-                    riquadro({L,y,R,y+42*d},false);
-                    v.testo(name,fVoce,{L+16*d,y,R-150*d,y+42*d},inkS);
-                    for(int part=0;part<2;++part){
-                        const float x=R-(part?45.f:148.f)*d;
-                        const D2D1_RECT_F button{x,y+4*d,x+34*d,y+38*d};
-                        aggiungiZona(button,base+id+part);v.testo(part?L"+":L"−",fCentro,button,inkS);
-                    }
-                    v.testo(std::to_wstring(number)+unit,fCentro,{R-110*d,y,R-48*d,y+42*d},inkS);y+=48*d;
-                };
                 row(0,i?clockText(L"Đồng hồ 2",L"Clock 2"):clockText(L"Đồng hồ 1",L"Clock 1"),L"",&clock.enabled);
                 row(1,clockText(L"Khóa vị trí",L"Lock position"),L"",&clock.locked);
                 row(2,clockText(L"Cho chuột bấm xuyên",L"Click through"),L"",&clock.clickThrough);
@@ -2026,24 +2061,14 @@ private:
                 row(7,clockText(L"Đặt lại vị trí",L"Reset position"),L"");
                 row(8,clockText(L"Font chữ",L"Font family"),clock.font.empty()?clockText(L"Mặc định",L"Default"):clock.font);
                 row(9,clockText(L"Màu chữ",L"Text color"),L"…");
-                adjust(10,clockText(L"Kích thước",L"Scale"),clock.scale);
-                adjust(12,clockText(L"Độ trong suốt",L"Opacity"),clock.opacity);
                 const int offsetId=6440+int(i)*16-base;
-                const int opacityId=6472+int(i)*9-base;
-                const wchar_t* opacityLabels[]={clockText(L"Độ đậm giờ",L"Time opacity"),
-                    clockText(L"Độ đậm thứ",L"Weekday opacity"),clockText(L"Độ đậm ngày",L"Date opacity")};
-                const wchar_t* labels[]={clockText(L"Giờ X",L"Time X"),clockText(L"Giờ Y",L"Time Y"),
-                    clockText(L"Thứ X",L"Weekday X"),clockText(L"Thứ Y",L"Weekday Y"),
-                    clockText(L"Ngày X",L"Date X"),clockText(L"Ngày Y",L"Date Y")};
                 const wchar_t* resets[]={clockText(L"Đặt lại dòng giờ",L"Reset time line"),
                     clockText(L"Đặt lại dòng thứ",L"Reset weekday line"),clockText(L"Đặt lại dòng ngày",L"Reset date line")};
-                for(int line=0;line<3;++line){
-                    if(line==1&&clock.style)continue;
-                    adjust(offsetId+line*4,labels[line*2],clock.lineOffsets[line*2],L"");
-                    adjust(offsetId+line*4+2,labels[line*2+1],clock.lineOffsets[line*2+1],L"");
-                    row(offsetId+12+line,resets[line],L"");
-                    adjust(opacityId+line*3,opacityLabels[line],clock.lineOpacity[line]);
-                    row(opacityId+line*3+2,opacityLabels[line],clockText(L"Đặt lại",L"Reset"));
+                for(size_t j=0;j<cursori.size();++j){
+                    const auto& slider=cursori[j];if(slider.clock!=int(i))continue;
+                    if(clock.style&&(slider.slot==4||slider.slot==5||slider.slot==9))continue;
+                    drawSlider(j);
+                    if(slider.slot>=8){const int line=slider.slot-8;row(offsetId+12+line,resets[line],L"");}
                 }
                 row(offsetId+15,clockText(L"Đặt lại bố cục",L"Reset layout"),L"");
                 y+=8*d;

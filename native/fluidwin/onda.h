@@ -118,15 +118,26 @@ public:
     // Va chiamata appena prima di mostrare la ricerca: il thread fotografa subito lo schermo per la distorsione (la
     // foto costa ~30 ms: nel thread la ricerca non aspetta, e nei primi istanti e' ancora quasi trasparente, quindi
     // nella foto praticamente non c'e'). La foto resta solo in memoria.
-    void apri(const RECT& zona, POINT da, float dpi, HWND sopraDi) {
+    void apri(const RECT& zona, POINT da, float dpi, HWND sopraDi, bool edgesOnly=false) {
         if (!inizializza() || rotta) return;
         EnterCriticalSection(&cs);
         z = zona; centro = {(float)(da.x - zona.left), (float)(da.y - zona.top)}; scala = dpi;
         t0 = adesso(); tChiudi = -1; aperta = true; mostrata = false;
+        soloBordi=edgesOnly;
         fotoNuova = true;
         LeaveCriticalSection(&cs);
         sotto = sopraDi;
         SetEvent(sveglia);
+    }
+
+    void interrompi() {
+        if(!fin)return;
+        EnterCriticalSection(&cs);
+        aperta=false;mostrata=false;
+        LeaveCriticalSection(&cs);
+        battito=false;
+        InterlockedExchange(&richiesta,0);
+        ShowWindow(fin,SW_HIDE);
     }
 
     // sfuma (e poi sparisce da sola)
@@ -142,7 +153,7 @@ public:
     void controlla() {
         if (!fin) return;
         const LONG s = InterlockedExchange(&richiesta, 0);
-        if (s == 1) SetWindowPos(fin, sotto && IsWindowVisible(sotto) ? sotto : HWND_TOPMOST, z.left, z.top, z.right - z.left, z.bottom - z.top,
+        if (s == 1 && aperta) SetWindowPos(fin, sotto && IsWindowVisible(sotto) ? sotto : HWND_TOPMOST, z.left, z.top, z.right - z.left, z.bottom - z.top,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
         // (non se nel frattempo si e' riaperta: il thread puo' aver deciso "nascondi" appena prima di apri(),
         // R20261113-010114-S2; la riapertura la rimostra comunque al suo primo fotogramma)
@@ -162,6 +173,7 @@ public:
 
 private:
     HWND fin = nullptr, sotto = nullptr;
+    bool soloBordi=false;
     HANDLE sveglia = nullptr;
     CRITICAL_SECTION cs{};
     RECT z{};
@@ -295,10 +307,10 @@ private:
             const bool attiva = aperta;
             const RECT zona = z; const float cx = centro.x, cy = centro.y, d = scala;
             const double inizio = t0, fine = tChiudi;
-            const bool nuova = fotoNuova;
+            const bool nuova = fotoNuova, bordiSoltanto=soloBordi;
             fotoNuova = false;
             LeaveCriticalSection(&cs);
-            if (nuova && attiva) fotografa(zona, px);
+            if (nuova && attiva && !bordiSoltanto) fotografa(zona, px);
             if (!attiva) { WaitForSingleObject(sveglia, INFINITE); continue; }
             const int w = zona.right - zona.left, h = zona.bottom - zona.top;
             if (w <= 0 || h <= 0 || !prepara(w, h)) {   // GPU non disponibile: niente onda (la ricerca funziona lo stesso)
@@ -314,9 +326,10 @@ private:
             const double lontano = std::hypot(std::max((double)cx, w - (double)cx), std::max((double)cy, h - (double)cy));
             const double durataOnda = lontano / (1700.0 * d) + 0.65;
             const double x = std::clamp((t - inizio) / durataOnda, 0.0, 1.0);
-            const double sp = fine < 0 ? 1.0 : 1.0 - std::clamp((t - fine) / DURATA_SFUMA, 0.0, 1.0);
+            const double fadeAt=fine<0 && bordiSoltanto ? inizio+durataOnda : fine;
+            const double sp = fadeAt < 0 ? 1.0 : 1.0 - std::clamp((t - fadeAt) / DURATA_SFUMA, 0.0, 1.0);
             Costanti k{{(float)w, (float)h}, (float)(t - inizio), (float)(1 - std::pow(1 - x, 2.4)), {cx, cy},
-                       (float)(sp * sp * (3 - 2 * sp)), d, conFoto && x < 1 ? 1.0f : 0.0f, {0, 0, 0}};
+                       (float)(sp * sp * (3 - 2 * sp)), d, !bordiSoltanto && conFoto && x < 1 ? 1.0f : 0.0f, {0, 0, 0}};
             D3D11_MAPPED_SUBRESOURCE m;
             if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &k, sizeof(k)); ctx->Unmap(cb, 0); }
             D3D11_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1};
@@ -341,14 +354,17 @@ private:
             }
             const HRESULT hr = sc->Present(intervallo, 0);
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) { rilascia(); continue; }   // si ricrea al prossimo giro
-            if (!mostrata) { mostrata = true; chiedi(1); }   // primo fotogramma pronto: ora si puo' mostrare
+            EnterCriticalSection(&cs);
+            const bool current=aperta && t0==inizio;
+            if(current && !mostrata) { mostrata = true; chiedi(1); }
+            LeaveCriticalSection(&cs);   // primo fotogramma pronto: ora si puo' mostrare
             if (battito && avvisa && InterlockedCompareExchange(&battitoInViaggio, 1, 0) == 0) PostMessageW(avvisa, messaggio, 1, 0);
             if (sp <= 0) {   // sfumata: sparisce e il thread si riaddormenta
                 // Solo se la chiusura e' ancora quella di questo fotogramma: riaperta nel frattempo (Win+Tab di nuovo
                 // durante l'ultimo fotogramma) si continua, senza pulire ne' nascondere. Prima "nascondi" partiva
                 // comunque e l'onda nuova restava nascosta (audit FW-AUDIT-019)
                 EnterCriticalSection(&cs);
-                const bool chiusa = tChiudi >= 0 && tChiudi == fine;
+                const bool chiusa = t0 == inizio && tChiudi == fine && (fine >= 0 || bordiSoltanto);
                 if (chiusa) aperta = false;
                 LeaveCriticalSection(&cs);
                 if (chiusa) {

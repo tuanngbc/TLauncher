@@ -803,9 +803,9 @@ inline auto Motore::renderLauncher() -> bool {
     const double frame=dtFotogramma;ViewBinding binding(*this,launcherView);dtFotogramma=frame;
     // scala con una molla: apre con un piccolo rimbalzo (gelatina), rientra nell'icona rapida e senza
     // in chiusura lo stesso movimento all'indietro: rientra nell'icona con la molla e sfuma solo nell'ultimo tratto
-    BOOL motion=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+    const bool motionEnabled=motion::enabled();
     const double duration=(lChiusura?.28:.35)*100/launcherSpeed;
-    const double u=motion?std::clamp((adesso()-(lChiusura?lCloseStart:lT0))/duration,0.,1.):1.;
+    const double u=motionEnabled?std::clamp((adesso()-(lChiusura?lCloseStart:lT0))/duration,0.,1.):1.;
     bool anim=u<1.;
     lAlfa=lChiusura?lCloseAlpha*(1-u*u):1-std::pow(1-u,3);
     lScala=.94+.06*lAlfa;

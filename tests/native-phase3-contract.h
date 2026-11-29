@@ -106,6 +106,8 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
 }
 static int phase3Contracts(std::ostream& report,const std::filesystem::path& evidence) {
     if(int result=phase3ShortcutContracts(report))return result;
+    {stage::Manager stage;if(!stage.ciNavigationGeometry())return 209;}
+    report<<"STAGE_NAVIGATION_HIT_TARGETS_FLAT_AND_PERSPECTIVE=PASS\n";
     {
         resource_readout::Readout readout;
         const auto deadline=GetTickCount64()+8000;
@@ -433,7 +435,57 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
     if(manager.railCount()||manager.snapshotBytes()||FindWindowW(L"TLauncher.Native.Stage",nullptr)||FindWindowW(L"TLauncher.Native.StagePeek",nullptr))return 72;
     report<<"STAGE_ACTUAL_NATIVE_WINDOW=PASS\nSTAGE_PEEK_FOCUS_PLACEMENT_UNCHANGED=PASS\nSTAGE_SHARED_ACTIVATION_CALLBACK=PASS\nSTAGE_DESTROY_AND_DISABLE_CLEANUP=PASS\n";
     gRicerca.elencoApp=[]{return std::vector<std::pair<std::wstring,std::wstring>>{{L"Notepad",L"notepad.exe"},{L"Ứng dụng",L"C:\\fixture\\tool.exe"}};};
-    gRicerca.conOnda=[]{return false;};gRicerca.fullscreen=false;gRicerca.apri();ciPump(500);
+    gRicerca.conOnda=[](bool){return false;};
+    {
+        struct RestoreMotion {
+            motion::Policy policy=motion::policy;
+            bool windows=motion::windowsEnabled;
+            ~RestoreMotion(){motion::policy=policy;motion::windowsEnabled=windows;gRicerca.animationSpeed=70;gRicerca.animationEnabled=true;gRicerca.fullscreen=false;gRicerca.ferma();}
+        } restore;
+        motion::windowsEnabled=false;
+        gRicerca.fullscreen=false;
+        for(auto policy:{motion::Policy::Windows,motion::Policy::Off}){
+            motion::policy=policy;gRicerca.apri();
+            if(gRicerca.ciAnimationOpacity()!=1.)return 207;
+            gRicerca.ferma();
+        }
+        motion::policy=motion::Policy::TLauncher;
+        gRicerca.animationEnabled=false;gRicerca.apri();
+        if(gRicerca.ciAnimationOpacity()!=1.)return 207;
+        gRicerca.ferma();gRicerca.animationEnabled=true;
+        auto presentedDuration=[&](int speed){
+            gRicerca.animationSpeed=speed;gRicerca.apri();
+            const auto start=GetTickCount64();
+            if(gRicerca.ciAnimationOpacity()>=1.)return ULONGLONG(0);
+            while(gRicerca.ciAnimationOpacity()<1.&&GetTickCount64()-start<3200)ciPump(8);
+            const auto elapsed=GetTickCount64()-start;
+            gRicerca.ferma();
+            return elapsed;
+        };
+        const auto fast=presentedDuration(200),slow=presentedDuration(50);
+        report<<"SPOTLIGHT_ANIMATION_FRAME_TIMING_2X_MS="<<fast<<" 0.5X_MS="<<slow<<"\n";report.flush();
+        if(fast<90||fast>450||slow<450||slow>1350||slow<fast*2)return 208;
+        gRicerca.conOnda=[](bool fullscreen){return fullscreen;};
+        gRicerca.apri();
+        if(gRicerca.ciWaveActive())return 210;
+        HWND spotlight=FindWindowW(L"TLauncher.Native.Ricerca",nullptr);
+        if(!spotlight)return 210;
+        SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
+        if(!gRicerca.ciWaveActive())return 210;
+        SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
+        if(gRicerca.ciWaveActive())return 210;
+        gRicerca.ferma();ciPump(350);
+        gRicerca.conOnda=[](bool fullscreen){return !fullscreen;};
+        gRicerca.fullscreen=true;gRicerca.apri();
+        if(gRicerca.ciWaveActive())return 211;
+        SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
+        if(!gRicerca.ciWaveActive())return 211;
+        SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
+        if(gRicerca.ciWaveActive())return 211;
+        gRicerca.conOnda=[](bool){return false;};
+        report<<"SPOTLIGHT_WAVE_MODE_INDEPENDENCE_AND_F6_CANCELLATION=PASS\n";
+    }
+    gRicerca.fullscreen=false;gRicerca.apri();ciPump(500);
     HWND search=FindWindowW(L"TLauncher.Native.Ricerca",nullptr);if(!search)return 73;
     SendMessageW(search,WM_CHAR,'n',0);SendMessageW(search,WM_CHAR,'o',0);ciPump(50);auto query=gRicerca.ciQuery();
     if(!phase3Snapshot(search,evidence/L"phase3-compact.bmp"))return 74;

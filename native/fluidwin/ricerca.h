@@ -5,6 +5,7 @@
 #include "tlauncher_identity.h"
 #include "vetro.h"
 #include "onda.h"
+#include "motion.h"
 #include "indice.h"
 #include "app_icons.h"
 #include "app_organization.h"
@@ -111,7 +112,7 @@ public:
     std::function<void()> catalogChanged;
     std::function<std::vector<std::pair<std::wstring, std::wstring>>()> elencoApp;   // nome, comando d'avvio
     std::function<void()> apriImpostazioni;                                          // impostazioni di FluidWin
-    std::function<bool()> conOnda;                                                   // onda di luce accesa nelle impostazioni
+    std::function<bool(bool)> conOnda;                                                   // onda di luce accesa nelle impostazioni
     void (*registro)(const char*) = nullptr;
 
     bool aperta() const { return apertaOra; }
@@ -128,6 +129,8 @@ public:
     ~Ricerca(){ferma();}
 
 #ifdef TLAUNCHER_NATIVE_CI
+    double ciAnimationOpacity()const{return animationOpacity;}
+    bool ciWaveActive()const{return onda.attiva();}
     std::wstring ciQuery() const {return testo;}
     size_t ciResults() const {return risultati.size();}
     const std::vector<Risultato>& ciResultItems()const{return risultati;}
@@ -204,12 +207,7 @@ public:
         ridimensiona();
         // onda (goccia d'acqua e luce sui bordi), appena sotto la ricerca; i suoi fotogrammi danno anche il ritmo al
         // riquadro. Prima di mostrare la ricerca: l'onda fotografa lo schermo com'e' adesso, senza di lei
-        if (!fullscreen && (!conOnda || conOnda())) {
-            const double t1 = adesso();
-            onda.avvisa = v.fin; onda.battito = true;
-            onda.apri(vetro::areaPrincipale(), {x + larg / 2, y + (int)std::lround(ALTO_BARRA * d / 2)}, d, v.fin);
-            if (registro && adesso() - t1 > 0.008) { char b[80]; snprintf(b, sizeof(b), "ricerca: foto per l'onda %.1f ms", (adesso() - t1) * 1000); registro(b); }
-        }
+        startWave(a);
         componi(); // Prepare cached icons before the first visible frame.
         tAnim=adesso();
         ShowWindow(v.fin, SW_SHOW);
@@ -377,7 +375,7 @@ private:
         if (!apertaOra && !chiudendo) return;
         const float d = v.dpi;
         const double e = adesso() - tAnim;
-        BOOL animated=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animated,0);
+        const bool animated=motion::enabled();
         const double duration=animationDuration();
         const double progress=animated&&animationEnabled?std::clamp(e/duration,0.,1.):1.;
         const double k=apertaOra?1-std::pow(1-progress,3):progress*progress;
@@ -475,6 +473,14 @@ private:
         if (a && a != b && !IsHungAppWindow(fg) && AttachThreadInput(b, a, TRUE)) { SetForegroundWindow(v.fin); SetFocus(v.fin); AttachThreadInput(b, a, FALSE); }
     }
 
+    void startWave(const RECT& bounds) {
+        if(!motion::enabled() || !(conOnda ? conOnda(fullscreen) : !fullscreen))return;
+        const float d=v.dpi;
+        onda.avvisa=v.fin;onda.battito=!fullscreen;
+        const POINT origin=fullscreen?POINT{(bounds.left+bounds.right)/2,(bounds.top+bounds.bottom)/2}:
+            POINT{x+larg/2,y+int(std::lround(ALTO_BARRA*d/2))};
+        onda.apri(bounds,origin,d,fullscreen?nullptr:v.fin,fullscreen);
+    }
     void ridimensiona() {
         if(fullscreen){RECT a=vetro::areaPrincipale();v.posiziona(a.left,a.top,a.right-a.left,a.bottom-a.top);return;}
         const float d = v.dpi;
@@ -486,7 +492,7 @@ private:
 
     void tasto(WPARAM k) {
         const bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
-        if(k==VK_F6){selUtente=true;fullscreen=!fullscreen;if(modeChanged)modeChanged(fullscreen);onda.chiudi();ridimensiona();componi();if(fullscreen){page=sel/pageSize();chiediIcone();disegna();}return;}
+        if(k==VK_F6){selUtente=true;fullscreen=!fullscreen;if(modeChanged)modeChanged(fullscreen);onda.interrompi();ridimensiona();startWave(vetro::areaPrincipale());componi();if(fullscreen){page=sel/pageSize();chiediIcone();disegna();}return;}
         if(k==VK_ESCAPE&&!folder.empty()){folder.clear();componi();return;}
         if(fullscreen&&(k==VK_LEFT||k==VK_RIGHT||k==VK_UP||k==VK_DOWN)&&!risultati.empty()) {
             int delta=k==VK_LEFT?-1:k==VK_RIGHT?1:k==VK_UP?-columns():columns();

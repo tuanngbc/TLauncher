@@ -28,6 +28,7 @@
 #include "sistema.h"
 #include "resource_readout.h"
 #include "vetro.h"
+#include "motion.h"
 #include "gpu.h"
 #include "pool.h"
 #include "altrui.h"
@@ -801,22 +802,44 @@ public:
 
     // Da chiamare quando cambia la finestra in primo piano o la sua posizione: con una finestra ingrandita
     // (o grande quanto lo schermo) il dock si nasconde e riesce solo portando il mouse sul bordo in basso
+    // One Z-ordered snapshot shared by all presentations; do not walk the
+    // desktop on every composition frame. Recheck live bounds when consuming it.
+    std::vector<HWND> visibilityWindows;
+    ULONGLONG visibilityAt=0;
+    HWND visibilityForeground=nullptr;
+    HWND topWindowOn(HMONITOR display) {
+        const auto now=GetTickCount64();
+        const auto foreground=GetForegroundWindow();
+        if(!visibilityAt || now-visibilityAt>=100 || foreground!=visibilityForeground){
+            visibilityAt=now; visibilityForeground=foreground; visibilityWindows.clear();
+            EnumWindows([](HWND h,LPARAM data)->BOOL{
+                wchar_t name[64]{};GetClassNameW(h,name,64);
+                if(wcsncmp(name,L"TLauncher.Native.",17)!=0 && !IsIconic(h) && finestraDaDock(h))
+                    reinterpret_cast<std::vector<HWND>*>(data)->push_back(h);
+                return TRUE;
+            },reinterpret_cast<LPARAM>(&visibilityWindows));
+        }
+        for(auto h:visibilityWindows)
+            if(!IsIconic(h) && MonitorFromWindow(h,MONITOR_DEFAULTTONULL)==display && finestraDaDock(h))
+                return h;
+        return nullptr;
+    }
+    bool monitorFullscreen(HWND h) const {
+        RECT bounds{};
+        return h && !IsZoomed(h) && GetWindowRect(h,&bounds) &&
+            bounds.left<=schermo.left && bounds.top<=schermo.top &&
+            bounds.right>=schermo.right && bounds.bottom>=schermo.bottom;
+    }
+    void invalidateVisibility() {visibilityAt=0;}
     void controllaFinestre(bool forza = false) {
         if (!attivo) return;
-        HWND fg = GetForegroundWindow();
-        if (!fg) return;
-        wchar_t c[64] = L""; GetClassNameW(fg, c, 64);
-        // le nostre finestre e quelle di passaggio di Windows (Alt+Tab, Visualizzazione attivita', Start): resta com'e'
-        static const wchar_t* passaggio[] = {L"Shell_TrayWnd", L"ForegroundStaging", L"XamlExplorerHostIslandWindow", L"MultitaskingViewFrame",
-                                             L"Windows.UI.Core.CoreWindow", L"TaskSwitcherWnd", L"#32768"};
-        if (!wcsncmp(c, L"TLauncher.Native.", 17)) return;
-        for (auto x : passaggio) if (!wcscmp(c, x)) return;
+        monitor = MonitorFromRect(&schermo, MONITOR_DEFAULTTOPRIMARY);
+        HWND fg = topWindowOn(monitor);
+        wchar_t c[64] = L"";
+        if(fg) GetClassNameW(fg,c,64);
         bool n = false, nI;
         char perche[200] = "";
-        // il monitor si chiede ogni volta: Windows rinnova questi identificativi quando lo schermo si spegne e si
-        // riaccende o cambia risoluzione, e uno salvato all'avvio non corrisponderebbe piu' a nulla
-        monitor = MonitorFromRect(&schermo, MONITOR_DEFAULTTOPRIMARY);
-        if (wcscmp(c, L"Progman") && wcscmp(c, L"WorkerW")) {
+        if (fg) {
             // la finestra stessa e la sua proprietaria (alcune app hanno una proprietaria invisibile: si guarda solo se si vede)
             for (HWND r : {GetAncestor(fg, GA_ROOT), GetAncestor(fg, GA_ROOTOWNER)}) {
                 if (!r || n || !IsWindowVisible(r) || IsIconic(r) || MonitorFromWindow(r, MONITOR_DEFAULTTONULL) != monitor) continue;
@@ -857,6 +880,12 @@ public:
     // Solo coi giochi il dock si toglie del tutto (li' il mouse sul bordo e' normale). Con le altre app a schermo intero
     // (browser con F11, ChatGPT a tutto schermo, video) scende sotto il bordo e risale col mouse in fondo, come sotto una
     // finestra ingrandita (vedi controllaFinestre): prima si toglieva anche li' e il bordo non lo faceva piu' risalire
+    void monitorScreenMode(int foregroundType) {
+        const auto local=topWindowOn(MonitorFromRect(&schermo,MONITOR_DEFAULTTONEAREST));
+        const int type=monitorFullscreen(local)?(foregroundType==2&&local==GetForegroundWindow()?2:1):0;
+        schermoIntero(type);
+        notch.modo(foregroundType==0?notch::NORMALE:notch::NASCOSTO);
+    }
     void schermoIntero(int tipo) {
         notch.modo(tipo == 0 ? notch::NORMALE : notch::NASCOSTO);   // video, presentazioni e giochi: via
         if ((tipo == 1) != appSchermoIntero) {
@@ -2027,6 +2056,7 @@ private:
 
     // molla smorzata a piccoli passi (zeta < 1 = rimbalza, effetto gelatina); true se si muove ancora
     bool molla(double& x, double& v, double obiettivo, double k, double zeta, double eps = 0.05, double frame = -1) const {
+        if(!motion::enabled()){x=obiettivo;v=0;return false;}
         const int n = 4; const double dt = (frame<0?dtFotogramma:frame) / n, c = 2 * std::sqrt(k) * zeta;
         for (int i = 0; i < n; i++) { v += (k * (obiettivo - x) - c * v) * dt; x += v * dt; }
         if (std::abs(obiettivo - x) < eps && std::abs(v) < eps * 10) { x = obiettivo; v = 0; return false; }
@@ -2093,7 +2123,7 @@ private:
         if (rivelato) {
             // "sopra al dock" dalla posizione vera del mouse (mouseDentro puo' restare vero se Windows non avvisa dell'uscita)
             const bool sopraIcone = WindowFromPoint(pt) == icone;
-            const bool vicino = (sopraIcone && mouseSulDock) || (alto && x >= zonaDockL - 40 * dpi && x <= zonaDockR + 40 * dpi);
+            const bool vicino = (sopraIcone && mouseSulDock) || (PtInRect(&schermo,pt) && alto && x >= zonaDockL - 40 * dpi && x <= zonaDockR + 40 * dpi);
             // (pannello, impostazioni o anteprime delle finestre aperti: il dock resta su; le anteprime senza il dock
             // sotto restavano sospese a mezz'aria)
             // (anche durante il riordino delle icone: il mouse puo' salire, il dock non deve scendere, R20261120-013029-S2)
@@ -2102,7 +2132,7 @@ private:
             else if (adesso() - fuoriDal > (visibilityMode==2?barCloseDelay/1000.:.35)) { rivelato = false; fuoriDal = -1; dirty = true; }
         }
         if (rivelatoI) {
-            const bool vicino = (WindowFromPoint(pt) == icone && !mouseSulDock) || (alto && zonaIsola);
+            const bool vicino = (WindowFromPoint(pt) == icone && !mouseSulDock) || (PtInRect(&schermo,pt) && alto && zonaIsola);
             if (vicino || !nessunaScheda() || dockSu) fuoriDalI = -1;
             else if (fuoriDalI < 0) fuoriDalI = adesso();
             else if (adesso() - fuoriDalI > 0.35) { rivelatoI = false; fuoriDalI = -1; dirty = true; }
@@ -4669,14 +4699,12 @@ private:
             d.dc->SetTarget(d.bersaglio);d.render(time);d.controllaGpu(surface.compositionSwap->Present(0,0));
             d.dcomp->Commit();d.posizionaVetri();d.dirty=false;
         }
-        void update(POINT cursor,HWND foreground,ULONGLONG){
+        void update(POINT cursor,HWND,ULONGLONG){
             if(!initialized)return;
             ViewBinding binding(*owner,this);auto& d=*owner;layout();
             RECT box{};GetWindowRect(surface.fin,&box);
             if(!PtInRect(&box,cursor)&&GetCapture()!=surface.fin){d.mouseDentro=false;d.mouseSulDock=false;}
-            RECT full{};d.appSchermoIntero=foreground&&MonitorFromWindow(foreground,MONITOR_DEFAULTTONULL)==display&&
-                !IsZoomed(foreground)&&GetWindowRect(foreground,&full)&&
-                full.left<=d.schermo.left&&full.top<=d.schermo.top&&full.right>=d.schermo.right&&full.bottom>=d.schermo.bottom;
+            d.appSchermoIntero=d.monitorFullscreen(d.topWindowOn(display));
             d.controllaFinestre();d.controllaBordo();
             // Only the material opacity changes; the content surface stays at 1.
             const float phase=d.visibilityMode==2?float(std::clamp(d.yNascosto/(d.altezzaDock+d.MARGINE+6*d.dpi),0.,1.)):0;

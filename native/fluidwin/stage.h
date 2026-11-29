@@ -1,6 +1,7 @@
 // Native Stage: Dock owns inventory and activation. No foreign HWND placement/focus
 // changes during hover; DWM owns live thumbnails, stampa owns asynchronous snapshots.
 #pragma once
+#include "motion.h"
 #include "vetro.h"
 #include "menu.h"
 #include "stampa.h"
@@ -121,6 +122,7 @@ class Manager {
             std::swap(targetOpacity,o.targetOpacity);std::swap(transitionAt,o.transitionAt);
         }
         void sample(double now) {
+            if(!motion::enabled()){opacity=targetOpacity;if(reflowAt){rect=targetRect;reflowAt=0;}return;}
             opacity=fromOpacity+(targetOpacity-fromOpacity)*vetro::uscita((now-transitionAt)/.18);
             if(!reflowAt)return;
             const double time=std::clamp((now-reflowAt)/.18,0.,1.);
@@ -130,13 +132,13 @@ class Manager {
             if(time>=1)reflowAt=0;
         }
         void place(RECT position,LONG dx,LONG dy,double now,bool animate) {
-            if(IsRectEmpty(&rect)||!animate){rect=position;reflowAt=0;return;}
+            if(IsRectEmpty(&rect)||!animate||!motion::enabled()){rect=position;reflowAt=0;return;}
             sample(now);
             OffsetRect(&rect,dx,dy);
             if(EqualRect(&rect,&position)){reflowAt=0;return;}
             fromRect=rect;targetRect=position;reflowAt=now;
         }
-        void fade(double to,double now){sample(now);fromOpacity=opacity;targetOpacity=to;transitionAt=now;}
+        void fade(double to,double now){sample(now);fromOpacity=opacity;targetOpacity=to;transitionAt=now;if(!motion::enabled())opacity=fromOpacity=to;}
         bool moving(double now)const{return reflowAt||(fromOpacity!=targetOpacity&&now-transitionAt<.18);}
         Window& source() { return windows[current % windows.size()]; }
     };
@@ -203,13 +205,26 @@ class Manager {
         }
         RECT control(const Card& card,int index)const{
             const auto box=card.presentation(glass.dpi,owner->settings.right);
-            const LONG unit=LONG(std::lround(20*glass.dpi));
-            const LONG center=(box.left+box.right)/2;
-            const LONG left=index==2?center+2*unit:center+(index==0?-2:1)*unit;
-            const LONG top=box.top+LONG(8*glass.dpi);
-            return {left,top,left+unit,top+unit};
+            const float d=glass.dpi;
+            const LONG unit=LONG(std::lround((index==2?20:30)*d));
+            if(index==2){
+                const LONG right=box.right-LONG(6*d),top=box.top+LONG(6*d);
+                return {right-unit,top,right,top+unit};
+            }
+            const bool left=index==0;
+            const Projection shape{box,bool(owner->settings.right),Projection::depth*(1-.18f*card.lift)};
+            const auto edge=owner->settings.perspective?shape.project(left?0.f:1.f,.5f):
+                D2D1::Point2F(float(left?box.left:box.right),(box.top+box.bottom)*.5f);
+            const LONG x=LONG(std::lround(edge.x)),y=LONG(std::lround(edge.y))-unit/2;
+            const LONG inset=LONG(std::lround(2*d));
+            const LONG l=left?x+inset:x-unit-inset;
+            return {l,y,l+unit,y+unit};
         }
         int hit(POINT p) const {
+            if(hover>=0&&hover<int(cards.size())){
+                const auto& card=cards[hover];
+                for(int i=0;i<3;++i)if(i==2||card.windows.size()>1){const auto r=control(card,i);if(PtInRect(&r,p))return hover;}
+            }
             for(size_t i=0;i<cards.size();++i){
                 const auto box=cards[i].presentation(glass.dpi,owner->settings.right);
                 const RECT iconBox=owner->projectedIcon(box,glass.dpi);
@@ -424,6 +439,21 @@ public:
         if(FAILED(draw)){fprintf(stderr,"STAGE_PROJECTED_DRAW_HR=%08lx\n",draw);return false;}
         return vetro::readCompositionPixels(glass.compositionContext,pixels,size);
     }
+    bool ciNavigationGeometry() {
+        const auto saved=settings;
+        Rail rail(this);rail.glass.dpi=1;rail.hover=0;
+        rail.cards.emplace_back();auto& card=rail.cards.back();
+        card.rect={12,20,132,146};card.windows.resize(2);
+        for(bool perspective:{false,true})for(bool right:{false,true}){
+            settings.perspective=perspective;settings.right=right;card.lift=.65f;
+            const auto box=card.presentation(1,right),left=rail.control(card,0),next=rail.control(card,1);
+            const auto center=[](RECT r){return POINT{(r.left+r.right)/2,(r.top+r.bottom)/2};};
+            if(left.right-left.left!=30||next.right-next.left!=30||left.left!=box.left+2||next.right!=box.right-2||
+               center(left).y!=(box.top+box.bottom+1)/2||center(next).y!=center(left).y||
+               rail.hit(center(left))!=0||rail.hit(center(next))!=0){settings=saved;return false;}
+        }
+        settings=saved;return true;
+    }
     size_t ciThumbnailCount()const{size_t n=0;for(const auto&r:rails)for(const auto&c:r->cards)if(c.thumbnail)n++;return n;}
     bool ciCapturePending()const{return capture!=nullptr||!pending.empty();}
     bool ciAnimating()const{for(const auto&r:rails)if(r->animating)return true;return false;}
@@ -517,7 +547,7 @@ private:
         if(!rail.animating)return;
         if(rail.hidden||rail.blocked||rail.suppressed){settle(rail);return;}
         const double now=vetro::secondi();bool moving=false;
-        const float step=float(std::clamp((now-rail.hoverTick)*7.,0.,1.));
+        const float step=motion::enabled()?float(std::clamp((now-rail.hoverTick)*7.,0.,1.)):1.f;
         rail.hoverTick=now;
         for(size_t i=0;i<rail.cards.size();++i){
             auto& c=rail.cards[i];
@@ -803,6 +833,13 @@ private:
             };
             for(const auto& card:rail.cards)append(card);
             for(const auto& card:rail.departing)append(card);
+            if(rail.hover>=0&&rail.hover<int(rail.cards.size())){
+                const auto& card=rail.cards[rail.hover];
+                for(int i=0;i<3;++i)if(i==2||card.windows.size()>1){
+                    const auto r=rail.control(card,i);
+                    mask.insert(mask.end(),{r.left,r.top,r.right,r.top,r.right,r.bottom,r.left,r.bottom,r.left,r.top,r.right,r.bottom});
+                }
+            }
             if(mask!=rail.inputMask||!rail.inputMaskInstalled){
                 HRGN region=CreateRectRgn(0,0,0,0);
                 for(size_t i=0;i+11<mask.size();i+=12){
@@ -844,7 +881,7 @@ private:
                 const auto r=rail.control(card,i);
                 const D2D1_RECT_F b{float(r.left),float(r.top),float(r.right),float(r.bottom)};
                 v.pen->SetColor(D2D1::ColorF(.08f,.09f,.11f,.87f));v.rt->FillRoundedRectangle({b,5*d,5*d},v.pen);
-                const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=4*d;
+                const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=(i==2?4:7)*d;
                 v.pen->SetColor(D2D1::ColorF(1,1,1,1));
                 if(i==2){
                     v.rt->DrawLine({x-k,y-k},{x+k,y+k},v.pen,1.5f*d);
@@ -856,9 +893,11 @@ private:
                 }
             }
             if(card.windows.size()>1){
-                const auto a=rail.control(card,0),b=rail.control(card,1);
+                const auto box=card.presentation(d,settings.right);
+                const auto close=rail.control(card,2);
+                const float cx=(box.left+box.right)*.5f;
                 v.testo(std::to_wstring(card.current+1)+L"/"+std::to_wstring(card.windows.size()),rail.text,
-                    {float(a.right+4*d),float(a.top),float(b.left),float(a.bottom)},v.inchiostro());
+                    {cx-22*d,float(close.top),cx+22*d,float(close.bottom)},v.inchiostro());
             }
         }
         v.finisci();
@@ -876,13 +915,13 @@ private:
         RECT r=aspectFit(sw,sh,{0,0,std::min(int(settings.peekSize*d),available),int((a.bottom-a.top)*.8)},!cached);
         int width=r.right-r.left+16,height=r.bottom-r.top+16;
         int x=std::clamp(int(settings.right?rr.left-width-int(12*d):rr.right+int(12*d)),int(a.left),std::max(int(a.left),int(a.right)-width)),y=std::clamp(int(rr.top),int(a.top),std::max(int(a.top),int(a.bottom)-height));
-        peek.glass.posiziona(x,y,width,height);peek.glass.alfa(settings.peekAnimation?0:1);
+        peek.glass.posiziona(x,y,width,height);const bool animatePeek=settings.peekAnimation&&motion::enabled();peek.glass.alfa(animatePeek?0:1);
         if(!cached&&SUCCEEDED(DwmRegisterThumbnail(peek.glass.fin,w.hwnd,&peek.thumbnail))) {
             SIZE sz{};DwmQueryThumbnailSourceSize(peek.thumbnail,&sz);RECT dest=aspectFit(sz.cx,sz.cy,{8,8,width-8,height-8});
             DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY;p.rcDestination=dest;p.fVisible=TRUE;p.opacity=255;DwmUpdateThumbnailProperties(peek.thumbnail,&p);
         }
         ShowWindow(peek.glass.fin,SW_SHOWNOACTIVATE);peek.draw();
-        if(settings.peekAnimation){peek.start=vetro::secondi();vetro::battito(peek.glass.fin,1);}
+        if(animatePeek){peek.start=vetro::secondi();vetro::battito(peek.glass.fin,1);}
     }
 };
 } // namespace stage

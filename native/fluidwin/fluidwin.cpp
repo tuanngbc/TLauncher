@@ -485,9 +485,8 @@ static void segnaCambioStile(HWND h) {
 // WM_SETTINGCHANGE
 static bool gMovimento = true;
 static void leggiMovimento() {
-    BOOL si = TRUE;
-    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &si, 0)) si = TRUE;
-    gMovimento = si != FALSE;
+    motion::refreshWindows();
+    gMovimento = motion::enabled();
 }
 static bool zoomAnimato() { return !gPausa && gGenioOk && gMovimento && impostazioni::valori().genio; }
 
@@ -3985,6 +3984,8 @@ static void configureDesktopClocks(bool refresh=false) {
 static constexpr UINT_PTR TIMER_STAGE_CHANGE=0x5354;
 static constexpr UINT_PTR TIMER_SPOTLIGHT_PREFETCH=0x5310;
 static void stageEvent(DWORD ev,HWND h){
+    if(gDockOk&&(ev==EVENT_SYSTEM_FOREGROUND||ev==EVENT_SYSTEM_MINIMIZESTART||ev==EVENT_SYSTEM_MINIMIZEEND||
+        ev==EVENT_OBJECT_SHOW||ev==EVENT_OBJECT_HIDE||ev==EVENT_OBJECT_DESTROY||ev==EVENT_OBJECT_LOCATIONCHANGE))gDock.invalidateVisibility();
     if(!gStage.settings.enabled)return;DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(pid==GetCurrentProcessId())return;
     if(ev==EVENT_SYSTEM_MINIMIZESTART||ev==EVENT_SYSTEM_MINIMIZEEND)gStage.captureEvent(h);
     switch(ev){case EVENT_SYSTEM_FOREGROUND:case EVENT_SYSTEM_MINIMIZESTART:case EVENT_SYSTEM_MINIMIZEEND:case EVENT_OBJECT_SHOW:case EVENT_OBJECT_HIDE:case EVENT_OBJECT_DESTROY:case EVENT_OBJECT_NAMECHANGE:
@@ -4189,6 +4190,8 @@ static void apriImpostazioni(bool dalMouse = false) {
 static bool gRtlAvvio = false;   // lingua da destra a sinistra all'avvio (vedi applicaImpostazioni)
 static void applicaImpostazioni() {
     const impostazioni::Valori& v = impostazioni::valori();
+    motion::policy=static_cast<motion::Policy>(v.motionPolicy);
+    leggiMovimento();
     gStage.configure(v.stage);
     configureDesktopClocks();
     if(gDockOk)gDock.setLauncherSpeed(v.launcherAnimationSpeed);
@@ -4519,7 +4522,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
                 static int tipoPrima = 0;
                 if (gLog && tipo != tipoPrima) logf("notch: %s", tipo == 2 ? "gioco a schermo intero, nascosto" : tipo == 1 ? "app a schermo intero (video), nascosto" : "normale");
                 tipoPrima = tipo;
-                gDock.schermoIntero(tipo); gDock.controllaFinestre(); gDock.timer(); if (gLog) logf("dock: mosse=%ld fotogrammi=%ld lente=%.2f", gDock.diagMosse, gDock.diagFotogrammi, gDock.diagLente()); } return 0;
+                gDock.monitorScreenMode(tipo); gDock.controllaFinestre(); gDock.timer(); if (gLog) logf("dock: mosse=%ld fotogrammi=%ld lente=%.2f", gDock.diagMosse, gDock.diagFotogrammi, gDock.diagLente()); } return 0;
         // spegnimento o disconnessione: Windows chiude il processo appena si torna da qui, e chiude anche il guardiano,
         // quindi i banner di Windows vanno rimessi adesso (senza, restavano spenti finche' FluidWin non veniva
         // riavviato e chiuso normalmente)
@@ -4904,7 +4907,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gPanoramica.idonea = finestraApp;
     gRicerca.elencoApp = []() { return gDockOk ? gDock.elencoApp() : std::vector<std::pair<std::wstring, std::wstring>>{}; };
     gRicerca.apriImpostazioni = [] { apriImpostazioni(false); };   // (dalla ricerca: crescono dal centro dello schermo)
-    gRicerca.conOnda = []() { return gMovimento && impostazioni::valori().onda; };
+    gRicerca.conOnda = [](bool fullscreen) { const auto& v=impostazioni::valori(); return fullscreen?v.fullscreenWave:v.onda; };
     gRicerca.registro = [](const char* s) { logf("%s", s); };
     gRicerca.modeChanged=[](bool full){impostazioni::valori().spotlightMode=full?2:1;impostazioni::salva();};
     gRicerca.appMenu=[](const std::wstring& command,POINT p,HWND owner){if(gDockOk)gDock.catalogMenu(command,p,owner);};
