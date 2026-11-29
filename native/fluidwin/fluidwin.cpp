@@ -4773,7 +4773,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!wcscmp(argv[i],L"--startup-disable")) startupChange=0;
         if (!wcscmp(argv[i],L"--trial-dir")) {
             if (explicitTrial || ++i>=argc || !argv[i][0] ||
-                (tlauncher::trial() && _wcsicmp(tlauncher::environment(L"TLAUNCHER_NATIVE_TRIAL_DIR").c_str(),argv[i])) ||
+                (tlauncher::trial() && _wcsicmp(tlauncher::profile().c_str(),argv[i])) ||
                 !SetEnvironmentVariableW(L"TLAUNCHER_NATIVE_TRIAL_DIR",argv[i])) {LocalFree(argv);return 2;}
             explicitTrial=true;
         }

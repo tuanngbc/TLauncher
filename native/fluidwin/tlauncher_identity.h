@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <string>
 #include <cwctype>
 #include <fstream>
@@ -22,27 +23,44 @@ inline std::wstring environment(const wchar_t* name) {
     if(!got || got>=n) return {};
     value.resize(got);return value;
 }
-inline bool trial() {
-    // The UAT launcher and hosted fixtures explicitly set this variable. Guardian
-    // and restart children inherit the mode; never fall back on invalid input.
-    SetLastError(ERROR_SUCCESS);
-    return GetEnvironmentVariableW(L"TLAUNCHER_NATIVE_TRIAL_DIR",nullptr,0)!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
-}
-inline const std::wstring& profile() {
-    static const std::wstring value=[]()->std::wstring {
-        if(trial()) return environment(L"TLAUNCHER_NATIVE_TRIAL_DIR");
-        wchar_t local[MAX_PATH]{};
-        if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local))) return {};
-        return (std::filesystem::path(local)/L"TDesk"/L"Profile").wstring();
+struct ExecutionMode {bool isolated=false,valid=true;std::wstring path;};
+inline const ExecutionMode& mode() {
+    // Some subsystem objects consult profile identity before wWinMain. Resolve
+    // explicit command-line and inherited state here, before any key is cached.
+    static const ExecutionMode value=[] {
+        ExecutionMode m;
+        SetLastError(ERROR_SUCCESS);
+        const DWORD length=GetEnvironmentVariableW(L"TLAUNCHER_NATIVE_TRIAL_DIR",nullptr,0);
+        m.isolated=length!=0||GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
+        if(m.isolated){m.path=environment(L"TLAUNCHER_NATIVE_TRIAL_DIR");m.valid=!m.path.empty();}
+        int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+        if(!argv){m.valid=false;return m;}
+        bool explicitTrial=false;
+        for(int i=1;i<argc;++i)if(!wcscmp(argv[i],L"--trial-dir")){
+            if(explicitTrial||++i>=argc||!argv[i][0]||(m.isolated&&_wcsicmp(m.path.c_str(),argv[i]))) {
+                m.valid=false;m.isolated=true;break;
+            }
+            explicitTrial=true;m.isolated=true;m.path=argv[i];
+        }
+        LocalFree(argv);
+        if(!m.isolated){
+            wchar_t local[MAX_PATH]{};
+            if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local)))m.valid=false;
+            else m.path=(std::filesystem::path(local)/L"TDesk"/L"Profile").wstring();
+        }
+        return m;
     }();
     return value;
 }
+inline bool trial(){return mode().isolated;}
+inline const std::wstring& profile(){return mode().path;}
 inline bool plainDirectory(const std::filesystem::path& p) {
     const DWORD a=GetFileAttributesW(p.c_str());
     return a!=INVALID_FILE_ATTRIBUTES && (a&FILE_ATTRIBUTE_DIRECTORY) &&
         !(a&FILE_ATTRIBUTE_REPARSE_POINT);
 }
 inline bool validateProduction(bool create) {
+    if(!mode().valid||trial())return false;
     const std::filesystem::path path(profile());
     if(path.empty() || !path.is_absolute()) return false;
     const auto product=path.parent_path();
@@ -83,6 +101,7 @@ inline const wchar_t* bannerRegistry() {
     static const std::wstring key=std::wstring(registry())+L"\\Banner";return key.c_str();
 }
 inline bool validateTrial() {
+    if(!mode().valid||!trial())return false;
     const auto& path=profile();const auto leaf=profileName();
     if(path.size()<4 || path.size()>220 || path[1]!=L':' || path[2]!=L'\\' ||
        path.find(L"..")!=std::wstring::npos || leaf.rfind(L"tlauncher-native-trial-",0)!=0) return false;
