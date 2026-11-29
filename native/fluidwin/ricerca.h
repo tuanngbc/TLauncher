@@ -160,6 +160,8 @@ public:
     }
 
     int compactTint=100, fullscreenTint=100;
+    bool animationEnabled=true;
+    int animationSpeed=70;
     void refreshAppearance(){if(apertaOra)disegna();}
     void apri() {
         if (apertaOra) { chiudi(); return; }
@@ -193,10 +195,11 @@ public:
         larg = (int)std::lround(680 * d);
         x = (a.left + a.right - larg) / 2; y = a.top + (int)std::lround((a.bottom - a.top) * 0.22);
         if(!reversing)primaDi = GetForegroundWindow();
-        apertaOra = true; chiudendo = false; tAnim = adesso(); ripreso = false;
+        apertaOra = true; chiudendo = false; ripreso = false;
         if(!reversing)animationOpacity=0;
         animationFrom=animationOpacity;
-        scalaW=.94+.06*animationOpacity;spostaY=(1-animationOpacity)*8*d;
+        const double minScale=fullscreen?.92:.94;
+        scalaW=minScale+(1-minScale)*animationOpacity;spostaY=(1-animationOpacity)*8*d;
         v.alfa(animationOpacity);
         ridimensiona();
         // onda (goccia d'acqua e luce sui bordi), appena sotto la ricerca; i suoi fotogrammi danno anche il ritmo al
@@ -208,6 +211,7 @@ public:
             if (registro && adesso() - t1 > 0.008) { char b[80]; snprintf(b, sizeof(b), "ricerca: foto per l'onda %.1f ms", (adesso() - t1) * 1000); registro(b); }
         }
         componi(); // Prepare cached icons before the first visible frame.
+        tAnim=adesso();
         ShowWindow(v.fin, SW_SHOW);
         prendiFuoco();
         vetro::battito(v.fin, 1);    // animazione del riquadro (se l'onda non c'e', o tra un battito e l'altro)
@@ -359,7 +363,10 @@ private:
     double tAnim = 0;
     double scalaW = 1, spostaY = 0;   // larghezza (frazione) e spostamento verticale (px) di adesso
     double animationFrom=0,animationOpacity=0;
-    static constexpr double DURATA_APRI = .25, DURATA_CHIUDI = .20;
+    double animationDuration()const{
+        const double base=fullscreen?(apertaOra?.42:.32):(apertaOra?.35:.28);
+        return base*100/std::clamp(animationSpeed,25,200);
+    }
 
     static double adesso() {
         static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
@@ -371,12 +378,13 @@ private:
         const float d = v.dpi;
         const double e = adesso() - tAnim;
         BOOL animated=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animated,0);
-        const double duration=(apertaOra?DURATA_APRI:DURATA_CHIUDI)/.70;
-        const double progress=animated?std::clamp(e/duration,0.,1.):1.;
-        const double k=progress*progress*(3-2*progress);
+        const double duration=animationDuration();
+        const double progress=animated&&animationEnabled?std::clamp(e/duration,0.,1.):1.;
+        const double k=apertaOra?1-std::pow(1-progress,3):progress*progress;
         const bool finita=progress>=1.;
         animationOpacity=animationFrom+((apertaOra?1.:0.)-animationFrom)*k;
-        scalaW=.94+.06*animationOpacity;
+        const double minScale=fullscreen?.92:.94;
+        scalaW=minScale+(1-minScale)*animationOpacity;
         spostaY=(1-animationOpacity)*8*d;
         ridimensiona();
         v.alfa(animationOpacity);

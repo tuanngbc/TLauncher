@@ -4191,6 +4191,8 @@ static void applicaImpostazioni() {
     const impostazioni::Valori& v = impostazioni::valori();
     gStage.configure(v.stage);
     configureDesktopClocks();
+    if(gDockOk)gDock.setLauncherSpeed(v.launcherAnimationSpeed);
+    gRicerca.animationEnabled=v.spotlightAnimation;gRicerca.animationSpeed=v.spotlightAnimationSpeed;
     gRicerca.compactTint=v.spotlightCompactTint;gRicerca.fullscreenTint=v.spotlightFullscreenTint;gRicerca.refreshAppearance();
     if(!v.spotlightEnabled||v.spotlightMode==0||v.spotlightMode==3)gRicerca.ferma();
     if(gMessaggi){

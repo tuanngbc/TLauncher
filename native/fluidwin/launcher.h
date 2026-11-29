@@ -521,7 +521,7 @@ inline auto Motore::apriLauncher() -> void {
     if (!nessunaScheda()) { if (dopo != 1) { chiudiTutte(); apriDopo(1, 0); } return; }
     primaDelLauncher = GetForegroundWindow();
     query.clear(); filtra(); lSopra = -1; lScroll = 0; lFileH = 0;   // (la sezione dei file riparte chiusa)
-    lAperto = true; lChiusura = false; lScala = 0.12; lVel = 0; lAlfa = 0; lT0 = adesso(); lRegione = false; lRipreso = false;
+    lAperto = true; lChiusura = false; lScala = 0.94; lAlfa = 0; lT0 = adesso(); lRegione = false; lRipreso = false;
     // sopra il dock, al centro; la finestra scende fino all'icona "App". Col dock in alto: sotto, al centro; ai lati:
     // accanto al dock, a meta' altezza. Li' la finestra non arriva all'icona: cresce dal suo bordo piu' vicino all'icona
     float ax = W / 2.0f;
@@ -559,6 +559,7 @@ inline auto Motore::apriLauncher() -> void {
     SetWindowPos(launcher, HWND_TOPMOST, x0, rettLauncher.top, (int)LW, (int)(LH + LEXTRA), SWP_NOACTIVATE);
     posizionaLauncher();
     ShowWindow(vetroLauncher, SW_SHOWNOACTIVATE);
+    lT0=adesso();
     ShowWindow(launcher, SW_SHOW);
     prendiFuoco(launcher);
     lDirty = true; dirty = true;
@@ -567,7 +568,7 @@ inline auto Motore::apriLauncher() -> void {
 
 inline auto Motore::chiudiLauncher() -> void {
     if (!lAperto || lChiusura) return;
-    lChiusura = true; lDirty = true;
+    lChiusura = true; lDirty = true;lCloseStart=adesso();lCloseAlpha=lAlfa;
     if (lRegione) { SetWindowRgn(launcher, nullptr, FALSE); lRegione = false; }   // per rientrare nell'icona serve tutta la finestra
 }
 
@@ -802,14 +803,13 @@ inline auto Motore::renderLauncher() -> bool {
     const double frame=dtFotogramma;ViewBinding binding(*this,launcherView);dtFotogramma=frame;
     // scala con una molla: apre con un piccolo rimbalzo (gelatina), rientra nell'icona rapida e senza
     // in chiusura lo stesso movimento all'indietro: rientra nell'icona con la molla e sfuma solo nell'ultimo tratto
-    bool anim = molla(lScala, lVel, lChiusura ? 0.0 : 1.0, 240, lChiusura ? 0.8 : 0.55, 0.0005);
-    if (lChiusura) {
-        lAlfa = std::clamp((lScala - 0.10) / 0.30, 0.0, 1.0);
-        if (lAlfa <= 0.02 || !anim) { nascondiLauncher(); return false; }
-    } else {
-        lAlfa = verso(lAlfa, 1.0, 0.045);
-        if (lAlfa != 1.0) anim = true;
-    }
+    BOOL motion=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+    const double duration=(lChiusura?.28:.35)*100/launcherSpeed;
+    const double u=motion?std::clamp((adesso()-(lChiusura?lCloseStart:lT0))/duration,0.,1.):1.;
+    bool anim=u<1.;
+    lAlfa=lChiusura?lCloseAlpha*(1-u*u):1-std::pow(1-u,3);
+    lScala=.94+.06*lAlfa;
+    if(lChiusura&&!anim){nascondiLauncher();return false;}
     posizionaLauncher();
     if (!lChiusura && !anim && !lRegione) {
         // aperto: fuori dal launcher (sopra il dock) i clic devono passare

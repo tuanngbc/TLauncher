@@ -35,6 +35,8 @@ struct Valori {
     int dockBarInset=3,dockBarAlignment=1,dockBarOffset=50,dockBarRadius=4,dockCornerRadius=-1,dockCustomRadius=12;
     bool dockBarFullscreen=false;
     bool spotlightEnabled=true,spotlightAltSpace=true;
+    bool spotlightAnimation=true;
+    int spotlightAnimationSpeed=70,launcherAnimationSpeed=70;
     int spotlightMode=1,spotlightCompactTint=100,spotlightFullscreenTint=100;
     shortcuts::Key spotlightShortcut{},stageShortcut{MOD_CONTROL|MOD_ALT|MOD_WIN,'S'};
     std::array<shortcuts::Key,3> captureKeys{{{MOD_CONTROL|MOD_SHIFT,'S'},{MOD_CONTROL|MOD_SHIFT,'R'},{MOD_CONTROL|MOD_SHIFT,'P'}}};
@@ -223,6 +225,9 @@ inline void carica() {
     }
     v.stageShortcutEnabled=leggiDword(L"StageHotkeyEnabled",1)!=0;
     v.spotlightMode=std::clamp(int(leggiDword(L"SpotlightMode",1)),0,3);
+    v.spotlightAnimation=leggiDword(L"SpotlightAnimation",1)!=0;
+    v.launcherAnimationSpeed=std::clamp(int(leggiDword(L"LauncherAnimationSpeed",70)),25,200);
+    v.spotlightAnimationSpeed=std::clamp(int(leggiDword(L"SpotlightAnimationSpeed",70)),25,200);
     v.spotlightCompactTint=std::clamp(int(leggiDword(L"SpotlightCompactTint",100)),0,100);
     v.spotlightFullscreenTint=std::clamp(int(leggiDword(L"SpotlightFullscreenTint",100)),0,100);
     v.stage.enabled = leggiDword(L"StageEnabled", 0);
@@ -281,6 +286,8 @@ inline void salva() {
     scriviDword(L"SpotlightHotkeyMods",v.spotlightShortcut.mods);scriviDword(L"SpotlightHotkeyKey",v.spotlightShortcut.key);
     scriviDword(L"StageHotkeyMods",v.stageShortcut.mods);scriviDword(L"StageHotkeyKey",v.stageShortcut.key);scriviDword(L"StageHotkeyEnabled",v.stageShortcutEnabled);
     scriviDword(L"SpotlightEnabled",v.spotlightEnabled);scriviDword(L"SpotlightAltSpace",v.spotlightAltSpace);scriviDword(L"SpotlightMode",v.spotlightMode);
+    scriviDword(L"LauncherAnimationSpeed",v.launcherAnimationSpeed);
+    scriviDword(L"SpotlightAnimation",v.spotlightAnimation);scriviDword(L"SpotlightAnimationSpeed",v.spotlightAnimationSpeed);
     scriviDword(L"SpotlightCompactTint",v.spotlightCompactTint);scriviDword(L"SpotlightFullscreenTint",v.spotlightFullscreenTint);
     for(size_t i=0;i<v.clocks.size();++i)saveClock(i,v.clocks[i]);
     scriviDword(L"StageEnabled",v.stage.enabled);
@@ -573,7 +580,7 @@ public:
                 if(beginScroll(x,y))return true;
                 const int z = zonaIn(x,y);
                 if (z >= Z_CURSORE && z < Z_CURSORE + (int)cursori.size()) {
-                    trascina = z - Z_CURSORE; SetCapture(v.fin); valoreDa(trascina, (float)GET_X_LPARAM(l));
+                    trascina = focusedSlider = z - Z_CURSORE; dragOriginal=valori().*(cursori[trascina].campo); SetCapture(v.fin); valoreDa(trascina, (float)GET_X_LPARAM(l));
                 }
                 return true;
             }
@@ -586,6 +593,26 @@ public:
             case WM_CAPTURECHANGED: scrollDrag=0; if (trascina >= 0) { trascina = -1; salva(); disegna(); } return true;
             case WM_KILLFOCUS:if(captureListening>=0){captureListening=-1;disegna();}return true;
             case WM_KEYDOWN:
+                if(w==VK_ESCAPE&&trascina>=0){
+                    valori().*(cursori[trascina].campo)=dragOriginal;
+                    trascina=-1;ReleaseCapture();if(cambiato)cambiato();disegna();return true;
+                }
+                if(w==VK_TAB){
+                    for(size_t step=1;step<=cursori.size();++step){
+                        const int i=(focusedSlider+int(step))%int(cursori.size());
+                        const bool visible=std::any_of(zone.begin(),zone.end(),[&](const Zona& z){return z.id==Z_NUMBER+i;});
+                        if(visible){focusedSlider=i;disegna();return true;}
+                    }
+                }
+                if(focusedSlider>=0&&cursori[focusedSlider].sezione==sezione){
+                    const auto& c=cursori[focusedSlider];
+                    if(w==VK_RETURN){clic(Z_NUMBER+focusedSlider);return true;}
+                    if(w==VK_LEFT||w==VK_RIGHT){
+                        auto& value=valori().*(c.campo);
+                        value=std::clamp(value+(w==VK_LEFT?-c.passo:c.passo),c.min,c.max);
+                        salva();if(cambiato)cambiato();disegna();return true;
+                    }
+                }
                 if(!morph&&(w==VK_PRIOR||w==VK_NEXT||w==VK_HOME||w==VK_END)&&
                     (sezione!=S_WALLPAPER||GetKeyState(VK_CONTROL)<0)){
                     setScroll(false,w==VK_HOME?0.f:w==VK_END?massimoSez:scorriSez+(w==VK_PRIOR?-1:1)*std::max(32.f,v.H-100*v.dpi));
@@ -717,7 +744,7 @@ private:
         s.track={x-12*d,top,x,top+height};s.thumb={x-8*d,y,x-3*d,y+size};
         v.pen->SetColor(v.inchiostro(.30f));v.rt->FillRoundedRectangle({s.thumb,2*d,2*d},v.pen);
     }
-    enum { S_GENERALE, S_DOCK, S_ANIMAZIONI, S_NOTCH, S_TASTIERA, S_CURSORE, S_WALLPAPER, S_STAGE, S_SPOTLIGHT, S_CLOCKS, SEZIONI };
+    enum { S_GENERALE, S_DOCK, S_ANIMAZIONI, S_NOTCH, S_TASTIERA, S_CURSORE, S_WALLPAPER, S_STAGE, S_SPOTLIGHT, S_CLOCKS, S_START, SEZIONI };
     // nome e spiegazione in italiano e in inglese, sezione
     struct Voce { const wchar_t *nome, *name, *spiega, *explain; bool Valori::*campo; int sezione; };
     const std::vector<Voce> voci = {
@@ -785,25 +812,30 @@ private:
     struct Zona { D2D1_RECT_F r; int id; };
     std::vector<Zona> zone;
     // cursori (valori con un minimo e un massimo): 500+i. Il dock cambia mentre si trascina; si salva quando si lascia
-    struct Cursore { const wchar_t *nome, *name, *spiega, *explain, *unita; int Valori::*campo; int min, max, passo; int sezione; };
+    struct Cursore { const wchar_t *nome, *name, *spiega, *explain, *unita; int Valori::*campo; int min, max, passo; int sezione; int initial=0; };
     const std::vector<Cursore> cursori = {
-        {L"Lunghezza barra",L"Collapsed bar length",L"",L"",L" px",&Valori::dockBarLength,32,320,4,S_DOCK},
-        {L"Spessore barra",L"Collapsed bar thickness",L"",L"",L" px",&Valori::dockBarThickness,2,32,1,S_DOCK},
-        {L"Opacità barra",L"Collapsed bar opacity",L"",L"",L"%",&Valori::dockBarOpacity,20,100,5,S_DOCK},
-        {L"Distanza barra dal bordo",L"Bar edge inset",L"",L"",L" DIP",&Valori::dockBarInset,0,48,1,S_DOCK},
-        {L"Offset barra",L"Custom bar offset",L"",L"",L"%",&Valori::dockBarOffset,0,100,1,S_DOCK},
-        {L"Raggio barra",L"Bar corner radius",L"",L"",L" DIP",&Valori::dockBarRadius,0,16,1,S_DOCK},
-        {L"Raggio Dock",L"Custom Dock radius",L"",L"",L" DIP",&Valori::dockCustomRadius,0,48,1,S_DOCK},
-        {L"Attesa apertura",L"Expand delay",L"",L"",L" ms",&Valori::dockBarOpenDelay,0,1500,50,S_DOCK},
-        {L"Attesa chiusura",L"Collapse delay",L"",L"",L" ms",&Valori::dockBarCloseDelay,100,3000,100,S_DOCK},
+        {L"Lunghezza barra",L"Collapsed bar length",L"",L"",L" px",&Valori::dockBarLength,32,320,4,S_DOCK,64},
+        {L"Spessore barra",L"Collapsed bar thickness",L"",L"",L" px",&Valori::dockBarThickness,2,32,1,S_DOCK,4},
+        {L"Opacità barra",L"Collapsed bar opacity",L"",L"",L"%",&Valori::dockBarOpacity,20,100,5,S_DOCK,80},
+        {L"Distanza barra dal bordo",L"Bar edge inset",L"",L"",L" DIP",&Valori::dockBarInset,0,48,1,S_DOCK,3},
+        {L"Offset barra",L"Custom bar offset",L"",L"",L"%",&Valori::dockBarOffset,0,100,1,S_DOCK,50},
+        {L"Raggio barra",L"Bar corner radius",L"",L"",L" DIP",&Valori::dockBarRadius,0,16,1,S_DOCK,4},
+        {L"Raggio Dock",L"Custom Dock radius",L"",L"",L" DIP",&Valori::dockCustomRadius,0,48,1,S_DOCK,12},
+        {L"Attesa apertura",L"Expand delay",L"",L"",L" ms",&Valori::dockBarOpenDelay,0,1500,50,S_DOCK,120},
+        {L"Attesa chiusura",L"Collapse delay",L"",L"",L" ms",&Valori::dockBarCloseDelay,100,3000,100,S_DOCK,650},
         {L"Dimensione delle icone", L"Icon size", L"Anche l'altezza del dock segue", L"The dock's height follows",
-         L" px", &Valori::dockIcone, ICONE_MIN, ICONE_MAX, ICONE_PASSO, S_DOCK},
+         L" px", &Valori::dockIcone, ICONE_MIN, ICONE_MAX, ICONE_PASSO, S_DOCK,42},
         {L"Distanza fra le icone", L"Space between icons", L"Anche i separatori seguono", L"Separators follow too",
-         L" px", &Valori::dockDistanza, DISTANZA_MIN, DISTANZA_MAX, DISTANZA_PASSO, S_DOCK},
+         L" px", &Valori::dockDistanza, DISTANZA_MIN, DISTANZA_MAX, DISTANZA_PASSO, S_DOCK,6},
         {L"Opacità", L"Opacity", L"Il vetro del dock; le icone restano piene", L"The dock's glass; icons stay solid",
-         L"%", &Valori::dockOpacita, OPACITA_MIN, 100, OPACITA_PASSO, S_DOCK},
+         L"%", &Valori::dockOpacita, OPACITA_MIN, 100, OPACITA_PASSO, S_DOCK,100},
+        {L"Velocità Spotlight",L"Spotlight speed",L"",L"",L"%",&Valori::spotlightAnimationSpeed,25,200,1,S_SPOTLIGHT,70},
+        {L"Velocità Start",L"Start Menu speed",L"",L"",L"%",&Valori::launcherAnimationSpeed,25,200,1,S_START,70},
+        {L"Opacità compatto",L"Compact background opacity",L"",L"",L"%",&Valori::spotlightCompactTint,0,100,1,S_SPOTLIGHT,100},
+        {L"Opacità schermo intero",L"Fullscreen background opacity",L"",L"",L"%",&Valori::spotlightFullscreenTint,0,100,1,S_SPOTLIGHT,100},
     };
-    static constexpr int Z_CURSORE = 500;
+    static constexpr int Z_CURSORE = 500, Z_NUMBER=6600, Z_DEFAULT=6700;
+    int focusedSlider=-1, dragOriginal=0;
     std::vector<D2D1_RECT_F> binari = std::vector<D2D1_RECT_F>(cursori.size());   // dove si e' disegnato ogni cursore
     int trascina = -1;                                               // cursore che si sta trascinando
 
@@ -1017,6 +1049,22 @@ private:
     }
 
     void clic(int id) {
+        if((id>=Z_NUMBER&&id<Z_NUMBER+int(cursori.size()))||
+           (id>=Z_DEFAULT&&id<Z_DEFAULT+int(cursori.size()))){
+            const bool reset=id>=Z_DEFAULT;
+            const int i=id-(reset?Z_DEFAULT:Z_NUMBER);
+            const auto& control=cursori[i];focusedSlider=i;
+            auto& current=valori().*(control.campo);
+            int next=control.initial;
+            if(!reset){
+                auto input=std::to_wstring(current);
+                if(!appcatalog::prompt(v.fin,testi::t(control.nome,control.name),input))return;
+                wchar_t* end=nullptr;const long number=std::wcstol(input.c_str(),&end,10);
+                if(end==input.c_str()||*end)return;
+                next=int(std::clamp(number,long(control.min),long(control.max)));
+            }
+            current=next;salva();if(cambiato)cambiato();disegna();return;
+        }
         if(id>=6270&&id<=6275){
             const int index=(id-6270)%3;
             if(id<6273){captureListening=index;SetFocus(v.fin);disegna();return;}
@@ -1042,6 +1090,26 @@ private:
                 MessageBoxW(v.fin,testi::t(L"Scorciatoia già in uso. La combinazione precedente rimane attiva.",L"Shortcut is already in use. The previous combination remains active."),L"TLauncher",MB_OK|MB_ICONINFORMATION);return;
             }
             if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6317&&id<=6320){
+            auto& config=valori();
+            auto& speed=id>=6319?config.launcherAnimationSpeed:config.spotlightAnimationSpeed;
+            if(id==6318||id==6320)speed=70;
+            else{
+                auto value=std::to_wstring(speed);
+                if(!appcatalog::prompt(v.fin,clockText(L"Tốc độ (25–200%, 100% = 1.0x)",L"Speed (25–200%, 100% = 1.0x)"),value))return;
+                wchar_t* end=nullptr;const long number=std::wcstol(value.c_str(),&end,10);
+                if(end==value.c_str()||*end)return;
+                speed=int(std::clamp(number,25L,200L));
+            }
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6313&&id<=6316){
+            auto& s=valori();
+            if(id==6313)s.spotlightAnimation=!s.spotlightAnimation;
+            else if(id==6316){s.spotlightAnimation=true;s.spotlightAnimationSpeed=70;}
+            else s.spotlightAnimationSpeed=std::clamp(s.spotlightAnimationSpeed+(id==6314?-5:5),25,200);
             salva();if(cambiato)cambiato();disegna();return;
         }
         if(id>=6307&&id<=6312){
@@ -1314,6 +1382,7 @@ private:
             case S_WALLPAPER: return testi::t(L"Live Wallpaper",L"Live Wallpaper");
             case S_STAGE: return L"Stage Manager";
             case S_SPOTLIGHT: return L"Spotlight";
+            case S_START: return L"Start Menu";
             case S_CLOCKS: return clockText(L"Đồng hồ desktop",L"Desktop clocks");
         }
         return L"";
@@ -1678,7 +1747,7 @@ private:
             const int id = Z_CURSORE + (int)i;
             const D2D1_RECT_F r = {L, y, R, y + 54 * d};
             riquadro(r, sopra == id || trascina == (int)i);
-            const float x1 = r.right - 64 * d, x0 = x1 - 190 * d, cy = (r.top + r.bottom) / 2;
+            const float x1 = r.right - 112 * d, x0 = std::max(r.left+110*d,x1-160*d), cy = (r.top + r.bottom) / 2;
             v.testo(testi::t(c.nome, c.name), fVoce, {r.left + 16 * d, r.top + 7 * d, x0 - 16 * d, r.top + 29 * d}, inkS);
             v.testo(testi::t(c.spiega, c.explain), fSotto, {r.left + 16 * d, r.top + 28 * d, x0 - 16 * d, r.top + 48 * d}, tenueS);
             binari[i] = {x0, cy - 12 * d, x1, cy + 12 * d};
@@ -1694,7 +1763,13 @@ private:
             v.rt->FillEllipse({{xm, cy + 0.8f * d}, rk + 0.6f * d, rk + 0.6f * d}, v.pen);
             v.pen->SetColor(D2D1::ColorF(1, 1, 1, (float)e));
             v.rt->FillEllipse({{xm, cy}, rk, rk}, v.pen);
-            v.testo(testi::isola(std::to_wstring(val) + c.unita), fCentro, {x1 + 8 * d, r.top, r.right - 8 * d, r.bottom}, inkS);
+            const D2D1_RECT_F input{x1+12*d,r.top+6*d,r.right-38*d,r.bottom-6*d};
+            const D2D1_RECT_F reset{r.right-34*d,r.top+6*d,r.right-4*d,r.bottom-6*d};
+            riquadro(input,focusedSlider==int(i)||sopra==Z_NUMBER+int(i));
+            riquadro(reset,sopra==Z_DEFAULT+int(i));
+            aggiungiZona(input,Z_NUMBER+int(i));aggiungiZona(reset,Z_DEFAULT+int(i));
+            v.testo(testi::isola(std::to_wstring(val)+c.unita),fCentro,input,inkS);
+            v.testo(L"↺",fCentro,reset,inkS);
             y += 60 * d;
         }
         if (sezione == S_DOCK) {
@@ -1865,16 +1940,9 @@ private:
             const wchar_t* labels[]={testi::t(L"Attiva Spotlight",L"Enable Spotlight"),testi::t(L"Attiva scorciatoia",L"Enable shortcut"),L"FluidWin Launcher",testi::t(L"Spotlight compatto",L"Compact Spotlight"),testi::t(L"Spotlight a schermo intero",L"Fullscreen Spotlight"),testi::t(L"Start di Windows",L"Windows Start")};
             for(int i=0;i<6;++i){D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6300+i);aggiungiZona(r,6300+i);v.testo(labels[i],fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);bool on=i==0?valori().spotlightEnabled:i==1?valori().spotlightAltSpace:valori().spotlightMode==i-2;levetta(R-58*d,y+24*d,on?1.f:0.f,(float)e);y+=54*d;}
             {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6306);aggiungiZona(r,6306);v.testo(shortcuts::label(valori().spotlightShortcut),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
-            for(int mode=0;mode<2;++mode){
-                const auto label=mode?clockText(L"Độ đậm nền toàn màn hình",L"Fullscreen background opacity"):clockText(L"Độ đậm nền thu gọn",L"Compact background opacity");
-                const int tint=mode?valori().spotlightFullscreenTint:valori().spotlightCompactTint;
-                const int base=6307+mode*3;
-                const D2D1_RECT_F row{L,y,R,y+48*d};
-                riquadro(row,false);v.testo(label,fVoce,{L+16*d,y,R-174*d,y+48*d},inkS);
-                v.testo(std::to_wstring(tint)+L"%",fSotto,{R-174*d,y,R-120*d,y+48*d},inkS);
-                for(int i=0;i<3;++i){const float x=R-(118-36*i)*d;D2D1_RECT_F button{x,y+5*d,x+34*d,y+43*d};aggiungiZona(button,base+i);v.testo(i==0?L"−":i==1?L"+":L"↺",fCentro,button,inkS);}
-                y+=54*d;
-            }
+            {const D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6313);aggiungiZona(r,6313);
+             v.testo(clockText(L"Hiệu ứng Spotlight",L"Spotlight animation"),fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);
+             levetta(R-58*d,y+24*d,valori().spotlightAnimation?1.f:0.f,float(e));y+=54*d;}
             riga(L"F6",testi::t(L"Alterna Spotlight compatto e schermo intero",L"Switch Compact and Fullscreen Spotlight"));
         }
         if (sezione == S_STAGE) {

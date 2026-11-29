@@ -2295,7 +2295,9 @@ private:
             dockShape.right=dockShape.left+w;dockShape.bottom=dockShape.top+h;
         }
         const float radius=std::clamp(blend(dockRadius<0?RAGGIO:dockRadius*dpi,barRadius*dpi),0.f,std::max(0.f,std::min(dockShape.bottom-dockShape.top,dockShape.right-dockShape.left)/2));
-        disegnaFondo(dockShape, scuro, blend(opacita,barOpacity/100.f), coloreAuto ? nullptr : &coloreFondo, radius, false, 1.f-collapsed);
+        const auto tint=coloreAuto?(scuro?D2D1::ColorF(.12f,.12f,.14f):D2D1::ColorF(1,1,1)):coloreFondo;
+        disegnaFondo(dockShape,scuro,opacita,coloreAuto?nullptr:&coloreFondo,radius,false,1.f-collapsed,
+                     collapsed,barOpacity/100.f,&tint);
         aggiornaVetro(vetro, rettVetro, dockShape.left, dockShape.top, dockShape.right, dockShape.bottom, int(std::lround(radius)));
         zonaDockL = fondoL; zonaDockR = fondoR;
 
@@ -2869,10 +2871,18 @@ private:
     // velo chiaro, bordo luminoso e sottile contorno scuro: stessa forma del vetro sotto
     // fondo di vetro (velo e bordi sopra il vetro acrilico); a: opacita' (quella del dock, impostazione; 1 i pannelli)
     // tinta: colore scelto per il dock (nullptr: chiaro o scuro col tema), piu' coprente perche' si veda
-    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1, bool popup = false, float border = 1.f) {
+    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1, bool popup = false, float border = 1.f, float compact=0.f, float barAlpha=1.f, const D2D1_COLOR_F* expandedTint=nullptr) {
         if(radius<0)radius=RAGGIO;
-        pennello->SetColor(tinta ? D2D1::ColorF(tinta->r, tinta->g, tinta->b, 0.62f * a)
-                                 : scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, (popup ? .62f : .35f) * a) : D2D1::ColorF(1, 1, 1, (popup ? .82f : .38f) * a));
+        auto fill=tinta?D2D1::ColorF(tinta->r,tinta->g,tinta->b,.62f*a)
+            :scuro?D2D1::ColorF(.12f,.12f,.14f,(popup?.62f:.35f)*a)
+                  :D2D1::ColorF(1,1,1,(popup?.82f:.38f)*a);
+        if(compact>0&&expandedTint){
+            // A midtone keeps one continuous silhouette visible on both black and white.
+            const auto mix=[&](float low,float high){return low+(high-low)*compact;};
+            fill={mix(fill.r,.24f+.52f*expandedTint->r),mix(fill.g,.24f+.52f*expandedTint->g),
+                  mix(fill.b,.24f+.52f*expandedTint->b),mix(fill.a,barAlpha)};
+        }
+        pennello->SetColor(fill);
         const auto aa=dc->GetAntialiasMode();
         dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         dc->FillRoundedRectangle({f, radius, radius}, pennello);
@@ -3668,7 +3678,9 @@ private:
     std::vector<int> filtrate;
     std::wstring query;
     bool lAperto = false, lChiusura = false, lDirty = false, lAnim = false, lRegione = false, lMouseDentro = false;
-    double lScala = 0.15, lVel = 0, lAlfa = 0, lT0 = 0, lChiusoT = -10, lLetto = -1e9;
+    int launcherSpeed=70;
+    public: void setLauncherSpeed(int speed){launcherSpeed=std::clamp(speed,25,200);} private:
+    double lScala = 0.15, lCloseStart = 0, lCloseAlpha = 1, lAlfa = 0, lT0 = 0, lChiusoT = -10, lLetto = -1e9;
     double lScroll = 0, lScrollObj = 0;
     // barra di scorrimento: si trascina (la si prende dove si vuole), un clic sul binario salta di una pagina
     bool lTrascinoBarra = false, lSopraBarra = false;
@@ -4837,7 +4849,14 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     WNDCLASSW backdropClass{};backdropClass.hInstance=GetModuleHandleW(nullptr);backdropClass.lpszClassName=L"TLauncher.Native.CIPixelBackdrop";
     backdropClass.lpfnWndProc=[](HWND h,UINT m,WPARAM w,LPARAM l)->LRESULT{
         if(m==WM_PAINT){PAINTSTRUCT paint{};HDC dc=BeginPaint(h,&paint);
-            HBRUSH brush=CreateSolidBrush(COLORREF(GetWindowLongPtrW(h,GWLP_USERDATA)));
+            const auto color=GetWindowLongPtrW(h,GWLP_USERDATA);
+            if(color==-1){
+                RECT r{};GetClientRect(h,&r);RECT half=r;half.right=(r.left+r.right)/2;
+                FillRect(dc,&r,(HBRUSH)GetStockObject(BLACK_BRUSH));
+                FillRect(dc,&half,(HBRUSH)GetStockObject(WHITE_BRUSH));
+                EndPaint(h,&paint);return 0;
+            }
+            HBRUSH brush=CreateSolidBrush(COLORREF(color));
             FillRect(dc,&paint.rcPaint,brush);DeleteObject(brush);EndPaint(h,&paint);return 0;
         }
         if(m==WM_ERASEBKGND)return 1;
@@ -4953,6 +4972,26 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
     visibilityMode=2;autoNascondi=true;ShowWindow(source,SW_MAXIMIZE);pump(1600);
     {ViewBinding binding(*this,&view);if(ciCollapse()<.999){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=52\n");return false;}}
     if(!snapshot(view.surface.fin,L"secondary-collapsed")){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=53\n");return false;}
+    RECT bar{};
+    {ViewBinding binding(*this,&view);bar=ciCollapsedBounds();}
+    const int mid=(bar.left+bar.right)/2,y=(bar.top+bar.bottom)/2;
+    SetWindowLongPtrW(backdrop,GWLP_USERDATA,-1);
+    SetWindowPos(backdrop,HWND_TOP,mid-240,y-70,480,120,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    RedrawWindow(backdrop,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
+    DwmFlush();
+    HDC screen=GetDC(nullptr);
+    const int left=(bar.left+mid)/2,right=(mid+bar.right)/2;
+    const auto white=GetPixel(screen,left,y),black=GetPixel(screen,right,y);
+    const bool calibrated=GetPixel(screen,left,y-20)==RGB(255,255,255)&&GetPixel(screen,right,y-20)==RGB(0,0,0);
+    ReleaseDC(nullptr,screen);
+    const auto top=WindowFromPoint({left,y});
+    const bool covered=GetAncestor(top,GA_ROOT)==backdrop;
+    const auto sum=[](COLORREF c){return int(GetRValue(c))+GetGValue(c)+GetBValue(c);};
+    const bool visible=white!=CLR_INVALID&&black!=CLR_INVALID&&765-sum(white)>=30&&sum(black)>=30;
+    fprintf(stderr,"DOCK_COLLAPSED_MIXED white=%06lx black=%06lx calibrated=%d covered=%d\n",
+        (unsigned long)white,(unsigned long)black,int(calibrated),int(covered));
+    ShowWindow(backdrop,SW_HIDE);
+    if(!calibrated||covered||!visible)return false;
     ShowWindow(source,SW_RESTORE);pump(1600);
     {ViewBinding binding(*this,&view);if(ciCollapse()>.001||inMovimento){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=55\n");return false;}}
     return true;

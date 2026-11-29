@@ -72,7 +72,36 @@ inline bool remember(HWND hwnd,DWORD pid,DWORD tid,uint64_t token,int w,int h,co
     if(!colored&&!blackIsValid)return false;
     std::lock_guard<std::mutex> lock(savedMutex);auto id=generations.find(hwnd);if((canceled&&canceled->load())||!keepSnapshots||id==generations.end()||id->second!=token)return false;saved[hwnd]=std::move(image);
     size_t bytes=0;for(const auto& v:saved)bytes+=v.second->pixels.size()*4;
-    while(bytes>16*1024*1024&&!saved.empty()){auto old=std::min_element(saved.begin(),saved.end(),[](auto&a,auto&b){return a.second->at<b.second->at;});bytes-=old->second->pixels.size()*4;saved.erase(old);}
+    while(bytes>16*1024*1024&&!saved.empty()){
+        auto old=saved.end();bool oldMinimized=false;
+        for(auto it=saved.begin();it!=saved.end();++it){
+            const bool minimized=IsIconic(it->first)!=FALSE;
+            if(old==saved.end()||(oldMinimized&&!minimized)||
+                (oldMinimized==minimized&&it->second->at<old->second->at)){
+                old=it;oldMinimized=minimized;
+            }
+        }
+        const auto& src=*old->second;
+        if(oldMinimized&&std::max(src.w,src.h)>320){
+            auto compact=std::make_shared<SavedImage>();
+            compact->pid=src.pid;compact->tid=src.tid;compact->generation=src.generation;
+            compact->at=src.at;
+            const double scale=320./std::max(src.w,src.h);
+            compact->w=std::max(1,int(src.w*scale));compact->h=std::max(1,int(src.h*scale));
+            compact->pixels.resize(size_t(compact->w)*compact->h);
+            for(int y=0;y<compact->h;++y)for(int x=0;x<compact->w;++x){
+                unsigned sum[3]{},n=0;
+                for(int sy=y*src.h/compact->h;sy<(y+1)*src.h/compact->h;++sy)
+                    for(int sx=x*src.w/compact->w;sx<(x+1)*src.w/compact->w;++sx){
+                        const auto pixel=src.pixels[size_t(sy)*src.w+sx];++n;
+                        for(int i=0;i<3;++i)sum[i]+=(pixel>>(8*i))&255;
+                    }
+                compact->pixels[size_t(y)*compact->w+x]=0xff000000|(sum[0]/n)|((sum[1]/n)<<8)|((sum[2]/n)<<16);
+            }
+            bytes-=(src.pixels.size()-compact->pixels.size())*4;
+            old->second=std::move(compact);
+        }else{bytes-=src.pixels.size()*4;saved.erase(old);}
+    }
     return true;
 }
 struct Lavoro { HWND h; int w, hh; std::vector<UINT> px; BOOL ok; HANDLE fatto; LONG rif; DWORD pid=0,tid=0;uint64_t generation=0; bool snapshotOnly=false,wgc=false;std::atomic<bool> canceled{false};const char* outcome="no-frame";const char* backend="none";HRESULT wgcStatus=E_PENDING; };

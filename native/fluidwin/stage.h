@@ -201,6 +201,14 @@ class Manager {
             vetro::fermaBattito(glass.fin,4);animating=false;
             cards.clear();departing.clear();
         }
+        RECT control(const Card& card,int index)const{
+            const auto box=card.presentation(glass.dpi,owner->settings.right);
+            const LONG unit=LONG(std::lround(20*glass.dpi));
+            const LONG center=(box.left+box.right)/2;
+            const LONG left=index==2?center+2*unit:center+(index==0?-2:1)*unit;
+            const LONG top=box.top+LONG(8*glass.dpi);
+            return {left,top,left+unit,top+unit};
+        }
         int hit(POINT p) const {
             for(size_t i=0;i<cards.size();++i){
                 const auto box=cards[i].presentation(glass.dpi,owner->settings.right);
@@ -240,6 +248,23 @@ class Manager {
                     return true;
                 case WM_LBUTTONUP: {
                     const int i=hit({GET_X_LPARAM(l),GET_Y_LPARAM(l)});
+                    if(i>=0&&i==hover){
+                        auto& card=cards[i];const POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
+                        for(int controlId=0;controlId<3;++controlId){
+                            if(controlId<2&&card.windows.size()<2)continue;
+                            const RECT box=control(card,controlId);
+                            if(!PtInRect(&box,point))continue;
+                            if(controlId==2){
+                                const auto& source=card.source();
+                                if(source.valid())PostMessageW(source.hwnd,WM_CLOSE,0,0);
+                            }else{
+                                const size_t n=card.windows.size();
+                                card.current=(card.current+n+(controlId==0?-1:1))%n;
+                                owner->closePeek();owner->preview(*this,card);owner->draw(*this);
+                            }
+                            return true;
+                        }
+                    }
                     if(i>=0&&owner->settings.clickActivate) owner->activate(cards[i].source());
                     return true;
                 }
@@ -669,15 +694,25 @@ private:
         }
         if(c.generation!=rail.glass.giroRt&&c.icon){c.icon->Release();c.icon=nullptr;}
         if(c.thumbnail)DwmUnregisterThumbnail(c.thumbnail);c.thumbnail=nullptr;
-        if(c.bitmap)c.bitmap->Release();c.bitmap=nullptr;
+        const bool reuseBitmap=c.bitmap&&w.valid()&&c.registered==w.hwnd&&c.generation==rail.glass.giroRt;
+        if(!reuseBitmap&&c.bitmap){c.bitmap->Release();c.bitmap=nullptr;}
+        const bool restoring=c.registered==w.hwnd&&c.minimized&&!IsIconic(w.hwnd);
         c.registered=w.hwnd;c.minimized=IsIconic(w.hwnd);c.generation=rail.glass.giroRt;c.snapshotAt=at;
         if(!w.valid()||rail.hidden||rail.blocked||rail.suppressed)return;
-        if(IsIconic(w.hwnd)||settings.perspective){c.bitmap=snapshot(w,rail.glass);if(!IsIconic(w.hwnd))requestCapture(w);}
+        if(restoring)requestCapture(w,true);
+        auto updateBitmap=[&]{
+            if(auto replacement=snapshot(w,rail.glass)){
+                if(c.bitmap)c.bitmap->Release();
+                c.bitmap=replacement;
+            }
+        };
+        if(IsIconic(w.hwnd)||settings.perspective){updateBitmap();if(!IsIconic(w.hwnd))requestCapture(w);}
         else if(SUCCEEDED(DwmRegisterThumbnail(rail.glass.fin,w.hwnd,&c.thumbnail))) {
             SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.presentation(rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);
             DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY|DWM_TNP_SOURCECLIENTAREAONLY;p.rcDestination=r;p.fVisible=TRUE;p.opacity=BYTE(std::lround(c.opacity*255));p.fSourceClientAreaOnly=FALSE;DwmUpdateThumbnailProperties(c.thumbnail,&p);
+            if(c.bitmap){c.bitmap->Release();c.bitmap=nullptr;}
             requestCapture(w);
-        }else{c.bitmap=snapshot(w,rail.glass);requestCapture(w);}
+        }else{updateBitmap();requestCapture(w);}
     }
     RECT projectedIcon(RECT card,float dpi) const {
         const LONG side=std::min(LONG(38*dpi),(card.bottom-card.top)/3);
@@ -802,6 +837,30 @@ private:
         };
         for(auto& c:rail.departing)drawCard(c,true);
         for(size_t i=0;i<rail.cards.size();++i)drawCard(rail.cards[i],false);
+        if(rail.hover>=0&&rail.hover<int(rail.cards.size())){
+            const auto& card=rail.cards[rail.hover];
+            for(int i=0;i<3;++i){
+                if(i<2&&card.windows.size()<2)continue;
+                const auto r=rail.control(card,i);
+                const D2D1_RECT_F b{float(r.left),float(r.top),float(r.right),float(r.bottom)};
+                v.pen->SetColor(D2D1::ColorF(.08f,.09f,.11f,.87f));v.rt->FillRoundedRectangle({b,5*d,5*d},v.pen);
+                const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=4*d;
+                v.pen->SetColor(D2D1::ColorF(1,1,1,1));
+                if(i==2){
+                    v.rt->DrawLine({x-k,y-k},{x+k,y+k},v.pen,1.5f*d);
+                    v.rt->DrawLine({x+k,y-k},{x-k,y+k},v.pen,1.5f*d);
+                }else{
+                    const float direction=i==0?-1.f:1.f;
+                    v.rt->DrawLine({x-direction*k,y-k},{x+direction*k,y},v.pen,1.5f*d);
+                    v.rt->DrawLine({x+direction*k,y},{x-direction*k,y+k},v.pen,1.5f*d);
+                }
+            }
+            if(card.windows.size()>1){
+                const auto a=rail.control(card,0),b=rail.control(card,1);
+                v.testo(std::to_wstring(card.current+1)+L"/"+std::to_wstring(card.windows.size()),rail.text,
+                    {float(a.right+4*d),float(a.top),float(b.left),float(a.bottom)},v.inchiostro());
+            }
+        }
         v.finisci();
     }
     void openPeek(Rail& rail,const Window& w) {

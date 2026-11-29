@@ -328,6 +328,25 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         if(known<captured->pixels.size()/2)return 206;
         report<<"STAGE_ACTUAL_PRINTWINDOW_SOURCE_BGRA_STRIDE_AND_CONTENT=PASS\n";
     }else return 206;
+    {
+        const auto token=stampa::generation(source);
+        {std::lock_guard<std::mutex> lock(stampa::savedMutex);
+         auto held=std::make_shared<stampa::SavedImage>(*stampa::saved.at(source));
+         held->at=1;stampa::saved[source]=held;}
+        std::vector<UINT> frame(1280*800,0xff25478b);
+        std::vector<HWND> pressure;
+        for(int i=0;i<5;++i){
+            HWND h=CreateWindowW(L"STATIC",L"Cache pressure fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+            if(!h)break;
+            pressure.push_back(h);DWORD process=0;const DWORD thread=GetWindowThreadProcessId(h,&process);
+            stampa::remember(h,process,thread,stampa::generation(h),1280,800,frame.data());
+        }
+        const auto held=stampa::lastImage(source);
+        const bool retained=pressure.size()==5&&held&&held->generation==token&&held->at==1&&manager.snapshotBytes()<=16*1024*1024;
+        for(HWND h:pressure){stampa::forget(h);DestroyWindow(h);}
+        if(!retained)return 206;
+        manager.changed();
+    }
     if(!phase3Snapshot(rail,evidence/L"phase3-stage-minimized.bmp"))return 81;
     report<<"STAGE_MINIMIZED_SHARED_SNAPSHOT_NO_RESTORE=PASS\n";
     st.perspective=true;manager.configure(st);ciPump(100);manager.changed();rail=FindWindowW(L"TLauncher.Native.Stage",nullptr);
