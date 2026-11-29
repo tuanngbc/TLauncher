@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   fluidwin-baseline:
-    if: github.ref_type != 'tag'
+    if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.0.3'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -71,7 +71,7 @@ jobs:
       contents: read
       actions: read
     needs: wallpaper-contract
-    if: always() && (github.ref == 'refs/heads/codex/fluidwin-native-base-v1.0.3' || ((github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3') && needs.wallpaper-contract.result == 'success'))
+    if: always() && (github.ref == 'refs/heads/codex/fluidwin-native-base-v1.0.3' || ((github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')) && needs.wallpaper-contract.result == 'success'))
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -137,29 +137,29 @@ jobs:
           ./tests/native-runtime-smoke.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path -Production
           ./tests/tdesk-startup-fixture.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path
       - uses: actions/download-artifact@v4
-        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
         with:
           name: native-wallpaper-assets
           path: native-build/wallpaper
       - name: Restore hosted-only software GL for full executable verification
-        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/wallpaper-mesa
           key: hosted-mesa-26.3.1-64e84cf13d67dd35
           fail-on-cache-miss: true
       - name: Verify customized migrated profile through normal product startup and restart
-        if: github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3'
+        if: (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')
         shell: pwsh
         run: ./tests/native-migrated-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path -Mesa (Join-Path $env:RUNNER_TEMP 'wallpaper-mesa')
       - name: Compare accepted baseline with native wallpaper disabled and enabled
-        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')
+        if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/wallpaper-native-integration.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path -Mesa (Join-Path $env:RUNNER_TEMP 'wallpaper-mesa')
       - name: Build and verify on-demand native capture tools
-        if: github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3'
+        if: (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3')
         shell: pwsh
         run: |
           cargo test --release --locked --bin TLauncherCapture
@@ -176,7 +176,7 @@ jobs:
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           Copy-Item native-build/TLauncher.exe (Join-Path $dir TDesk.exe)
           Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir branding) -Recurse
-          if ('${{ github.ref }}' -eq 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3') {
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3','refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')) {
             Copy-Item native-build/TLauncherCapture.exe $dir
           }
           New-Item -ItemType Directory -Path (Join-Path $dir assets) -Force | Out-Null
@@ -195,9 +195,9 @@ jobs:
             Copy-Item docs/WALLPAPER_REENGINEERING.md (Join-Path $dir 'WALLPAPER-ARCHITECTURE.md')
             Copy-Item docs/WALLPAPER_LAYER_AUDIT.md (Join-Path $dir 'WALLPAPER_LAYER_AUDIT.md')
           }
-          Copy-Item tools/native-owner-uat.ps1 $dir
+          if ('${{ github.ref }}' -notin @('refs/heads/main','refs/tags/v1.0.3')) { Copy-Item tools/native-owner-uat.ps1 $dir }
           Copy-Item tools/native-profile-library.ps1,tools/tdesk-migrate-production.ps1 $dir
-          if ('${{ github.ref }}' -eq 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3') {'PHASE_3_STAGE_SPOTLIGHT' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii; Copy-Item docs/PHASE3_UAT.md (Join-Path $dir 'STAGE-SPOTLIGHT-UAT.md')}
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3','refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')) {'PHASE_3_STAGE_SPOTLIGHT' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii; Copy-Item docs/PHASE3_UAT.md (Join-Path $dir 'STAGE-SPOTLIGHT-UAT.md')}
           Copy-Item tools/legacy-uat-library.ps1 $dir
           Copy-Item tools/native-resource-diagnostics.ps1,tools/native-resource-summary.ps1 $dir
           Copy-Item tools/NATIVE-RESOURCE.cmd $dir
@@ -215,6 +215,12 @@ jobs:
           '2f773a8733b84c7dbee88fff6628d14e9ac802b9' | Set-Content (Join-Path $dir 'UPSTREAM-COMMIT.txt') -Encoding ascii
           $pe=(Get-Item (Join-Path $dir 'TDesk.exe')).VersionInfo
           if ($pe.ProductVersion -cne '1.0.3' -or $pe.ProductName -cne 'TDesk' -or $pe.OriginalFilename -cne 'TDesk.exe') {throw 'Wrong TDesk PE identity'}
+          if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3')) {
+            'TDESK_PRODUCTION' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii
+            $name='TDesk-1.0.3-win-x64'
+            Move-Item -LiteralPath $dir -Destination (Join-Path dist $name)
+            $dir=Join-Path dist $name
+          }
           Compress-Archive -LiteralPath $dir -DestinationPath "dist/$name.zip"
           $hash=(Get-FileHash "dist/$name.zip").Hash.ToLowerInvariant()
           "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
@@ -234,7 +240,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
   wallpaper-contract:
-    if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')
+    if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || (github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3' || github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v1.0.3'))
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -342,7 +348,7 @@ jobs:
             wallpaper-evidence/verification-*.json
           retention-days: 30
   build-rust:
-    if: github.ref != 'refs/heads/codex/fluidwin-native-base-v1.0.3' && github.ref != 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' && github.ref != 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3'
+    if: github.ref_type != 'tag' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/codex/fluidwin-native-base-v1.0.3' && github.ref != 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' && github.ref != 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
