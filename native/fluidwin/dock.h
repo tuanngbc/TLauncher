@@ -1336,9 +1336,11 @@ private:
     }
 
     HWND creaVetro(HINSTANCE inst,bool dockMaterial=false) {
-        HWND v = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-                                 L"TLauncher.Native.DockVetro", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
-        SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
+        const DWORD glassEx = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT |
+                              (dockMaterial ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED);
+        HWND v = CreateWindowExW(glassEx, L"TLauncher.Native.DockVetro", L"", WS_POPUP,
+                                 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
+        if(!dockMaterial) SetLayeredWindowAttributes(v, 0, 255, LWA_ALPHA);
         const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(v,34,&noBorder,sizeof(noBorder));
         const int noNonClient=1;DwmSetWindowAttribute(v,DWMWA_NCRENDERING_POLICY,&noNonClient,sizeof(noNonClient));
         // Dock glass is clipped by the explicit rounded HWND region; extending the DWM frame over the entire client creates a rectangular material outside that region.`n        MARGINS mg = dockMaterial ? MARGINS{0, 0, 0, 0} : MARGINS{-1, -1, -1, -1};\n        DwmExtendFrameIntoClientArea(v, &mg);
