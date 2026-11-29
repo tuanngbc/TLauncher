@@ -227,7 +227,7 @@ public:
         onda.chiudi();
         // il riquadro sfuma salendo un poco e restringendosi (sotto nessun clic: e' gia' chiusa)
         vetro::battito(v.fin, 1);
-        if (restituisciFuoco && primaDi && IsWindow(primaDi) && IsWindowVisible(primaDi)) SetForegroundWindow(primaDi);
+        if (restituisciFuoco && GetForegroundWindow()==v.fin && primaDi && IsWindow(primaDi) && IsWindowVisible(primaDi)) SetForegroundWindow(primaDi);
         passoRiquadro();
     }
 
@@ -482,7 +482,13 @@ private:
         onda.apri(bounds,origin,d,fullscreen?nullptr:v.fin,fullscreen);
     }
     void ridimensiona() {
-        if(fullscreen){RECT a=vetro::areaPrincipale();v.posiziona(a.left,a.top,a.right-a.left,a.bottom-a.top);return;}
+        if(fullscreen){
+            const RECT a=vetro::areaPrincipale();
+            // Keep the edge-only overlay above this surface on subsequent animation ticks.
+            const UINT flags=onda.attiva()&&IsWindowVisible(onda.finestra())?SWP_NOZORDER:0;
+            v.posiziona(a.left,a.top,a.right-a.left,a.bottom-a.top,HWND_TOPMOST,flags);
+            return;
+        }
         const float d = v.dpi;
         const int righe = (int)risultati.size();
         const int h = (int)std::lround((ALTO_BARRA + (righe ? 10 + righe * ALTO_RIGA + 8 : 0)) * d);

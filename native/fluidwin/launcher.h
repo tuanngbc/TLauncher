@@ -376,8 +376,8 @@ inline auto Motore::menuFile(int k, POINT pt) -> void {
     const indice::File f = lFile[k];   // (copia: il menu ha un suo ciclo dei messaggi, l'elenco puo' cambiare)
     const int s = (int)menu::mostra({menu::titolo(f.nome), menu::voce(testi::t(L"Apri", L"Open"), 1),
                                      menu::voce(testi::t(L"Apri percorso file", L"Open file location"), 2)}, pt, launcher);
-    if (s == 1) { chiudiLauncher(); ShellExecuteW(nullptr, L"open", f.percorso.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
-    else if (s == 2) { chiudiLauncher(); ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + f.percorso + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
+    if (s == 1) { primaDelLauncher=nullptr; chiudiLauncher(); ShellExecuteW(nullptr, L"open", f.percorso.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+    else if (s == 2) { primaDelLauncher=nullptr; chiudiLauncher(); ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + f.percorso + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
 }
 
 // true se un'animazione della sezione e' in corso (il launcher deve ridisegnarsi)
@@ -574,7 +574,7 @@ inline auto Motore::chiudiLauncher() -> void {
 
 inline auto Motore::nascondiLauncher() -> void {
     // chiuso senza aprire un'app (Esc, Win, clic sul dock): il primo piano torna alla finestra di prima
-    if (lAperto && GetForegroundWindow() == launcher && primaDelLauncher && IsWindow(primaDelLauncher) && IsWindowVisible(primaDelLauncher))
+    if (GetForegroundWindow() == launcher && primaDelLauncher && IsWindow(primaDelLauncher) && IsWindowVisible(primaDelLauncher))
         SetForegroundWindow(primaDelLauncher);
     primaDelLauncher = nullptr;
     if (launcher) ShowWindow(launcher, SW_HIDE);

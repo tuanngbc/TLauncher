@@ -2060,10 +2060,14 @@ static void passoAperture(double t) {
                 if (!EqualRect(&taglio, &i->visibile))
                     logf("apertura %p: foto con cornice nera (%d %d %d %d), ritagliata", h, sx, su, dx, giu);
             }
+            const double uploadStart=ora();
             if (presa && gGenio.carica(h, taglio, wr, px.data(), gFoto[h])) {
+                const double ready=ora();
+                if(gLog)logf("open-ready hwnd=%p foreground=%p preparation=%.1fms upload=%.1fms",
+                    h,GetForegroundWindow(),(ready-ap.t0)*1000,(ready-uploadStart)*1000);
                 Anim n;
                 n.hwnd = h; n.tipo = Tipo::Ripristina; n.genio = true;
-                n.da = i->visibile; n.t0 = n.tFase = t;
+                n.da = i->visibile; n.t0 = n.tFase = ready;
                 if (ap.dalDock) { n.a = ap.icona; n.pGenio = 1.0; }
                 else { n.a = i->visibile; n.pGenio = 0; n.cresce = true; }
                 gAnim.push_back(n);

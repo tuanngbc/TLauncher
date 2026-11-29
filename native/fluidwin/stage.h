@@ -8,6 +8,7 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <memory>
+#include <array>
 #include <unordered_map>
 #include <utility>
 
@@ -94,6 +95,11 @@ class Manager {
             InflateRect(&r,dx,dy);OffsetRect(&r,right?-dx:dx,-dy);
             return r;
         }
+        struct RearImage {
+            std::weak_ptr<const stampa::SavedImage> source;
+            std::shared_ptr<ID2D1Bitmap> bitmap;
+        };
+        std::array<RearImage,2> rearImages{};
         HTHUMBNAIL thumbnail = nullptr;
         ID2D1Bitmap* bitmap = nullptr;
         ID2D1Bitmap* icon = nullptr;
@@ -108,11 +114,13 @@ class Manager {
         Card& operator=(Card&& other) noexcept { if(this!=&other){release();swap(other);}return *this; }
         ~Card(){release();}
         void release(){
+            rearImages={};
             if(thumbnail)DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;
             if(bitmap)bitmap->Release();bitmap=nullptr;
             if(icon)icon->Release();icon=nullptr;
         }
         void swap(Card& o) noexcept {
+            rearImages.swap(o.rearImages);
             windows.swap(o.windows);std::swap(current,o.current);std::swap(rect,o.rect);std::swap(lift,o.lift);
             std::swap(fromRect,o.fromRect);std::swap(targetRect,o.targetRect);std::swap(reflowAt,o.reflowAt);
             std::swap(thumbnail,o.thumbnail);std::swap(bitmap,o.bitmap);std::swap(icon,o.icon);
@@ -722,6 +730,7 @@ private:
         if(c.registered==w.hwnd&&c.minimized==bool(IsIconic(w.hwnd))&&c.generation==rail.glass.giroRt&&c.snapshotAt==at&&!rail.hidden&&!rail.blocked&&!rail.suppressed&&(c.thumbnail||c.bitmap)) {
             if(c.thumbnail){SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.presentation(rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_OPACITY;p.rcDestination=r;p.opacity=BYTE(std::lround(c.opacity*255));DwmUpdateThumbnailProperties(c.thumbnail,&p);}return;
         }
+        if(c.generation!=rail.glass.giroRt)c.rearImages={};
         if(c.generation!=rail.glass.giroRt&&c.icon){c.icon->Release();c.icon=nullptr;}
         if(c.thumbnail)DwmUnregisterThumbnail(c.thumbnail);c.thumbnail=nullptr;
         const bool reuseBitmap=c.bitmap&&w.valid()&&c.registered==w.hwnd&&c.generation==rail.glass.giroRt;
@@ -751,26 +760,11 @@ private:
         return {x,y,x+side,y+side};
     }
 
-    void drawProjection(vetro::Finestra& glass,Card& card,float alpha) const {
-        const RECT box=card.presentation(glass.dpi,settings.right);
-        auto project=Projection{box,bool(settings.right),Projection::depth*(1-.18f*card.lift)};
+    void drawProjectedBitmap(vetro::Finestra& glass,ID2D1Bitmap* bitmap,Projection project,float alpha) const {
+        const RECT box=project.bounds;
         const float d=glass.dpi;
-        const int layers=std::min(3,int(card.windows.size())-1);
-        for(int layer=layers;layer>0;--layer) {
-            auto back=project;
-            OffsetRect(&back.bounds,LONG((settings.right?-1:1)*layer*4*d),LONG(-layer*2*d));
-            if(auto path=back.shape(glass.f2d)){
-                glass.pen->SetColor(stageFill(glass,.8f*alpha*settings.cardOpacity/100.f));
-                glass.rt->FillGeometry(path,glass.pen);
-                path->Release();
-            }
-        }
-        auto path=project.shape(glass.f2d);
-        if(!path)return;
-        glass.pen->SetColor(stageFill(glass,(.88f+.12f*card.lift)*alpha*settings.cardOpacity/100.f));
-        glass.rt->FillGeometry(path,glass.pen);
-        if(card.bitmap) {
-            const auto source=card.bitmap->GetPixelSize();
+        if(bitmap) {
+            const auto source=bitmap->GetPixelSize();
             RECT face=box;
             InflateRect(&face,-LONG(4*d),-LONG(4*d));
             const RECT fit=aspectFit(source.width,source.height,face);
@@ -788,13 +782,51 @@ private:
                     0,1,0,0,
                     0,0,1,0,
                     nearEdge*(b-1-k),center*(b-1),0,b};
-                if(glass.compositionContext)glass.compositionContext->DrawBitmap(card.bitmap,
+                if(glass.compositionContext)glass.compositionContext->DrawBitmap(bitmap,
                     D2D1::RectF(float(fit.left),float(fit.top),float(fit.right),float(fit.bottom)),
                     alpha,D2D1_INTERPOLATION_MODE_LINEAR,nullptr,&perspective);
                 // HQ_CUBIC pre-downscale rejects this non-affine draw (E_INVALIDARG).
                 // Linear samples the homogeneous quad continuously, without strips.
             }
         }
+    }
+
+    void drawRearCards(vetro::Finestra& glass,Card& card,Projection project,float alpha,bool perspective) {
+        const float d=glass.dpi;
+        const int layers=std::min(2,int(card.windows.size())-1);
+        for(int layer=layers;layer>0;--layer){
+            const auto& w=card.windows[(card.current+layer)%card.windows.size()];
+            auto image=w.valid()?stampa::lastImage(w.hwnd):nullptr;
+            auto& entry=card.rearImages[layer-1];
+            if(!image||image->pid!=w.pid||image->tid!=w.tid||(w.generation&&image->generation!=w.generation)){
+                entry={};continue;
+            }
+            if(entry.source.lock()!=image){
+                entry={};
+                if(auto b=snapshot(w,glass)){entry.source=image;entry.bitmap={b,[](ID2D1Bitmap* p){p->Release();}};}
+            }
+            auto back=project;
+            OffsetRect(&back.bounds,LONG((settings.right?-1:1)*layer*5*d),LONG(-layer*4*d));
+            if(perspective)drawProjectedBitmap(glass,entry.bitmap.get(),back,alpha*(1-.12f*layer));
+            else if(entry.bitmap){
+                const auto size=entry.bitmap->GetPixelSize();
+                const auto dst=aspectFit(size.width,size.height,back.bounds);
+                glass.rt->DrawBitmap(entry.bitmap.get(),D2D1::RectF(dst.left,dst.top,dst.right,dst.bottom),alpha*(1-.12f*layer));
+            }
+        }
+        for(int i=layers;i<int(card.rearImages.size());++i)card.rearImages[i]={};
+    }
+
+    void drawProjection(vetro::Finestra& glass,Card& card,float alpha) {
+        const RECT box=card.presentation(glass.dpi,settings.right);
+        auto project=Projection{box,bool(settings.right),Projection::depth*(1-.18f*card.lift)};
+        const float d=glass.dpi;
+        drawRearCards(glass,card,project,alpha,true);
+        auto path=project.shape(glass.f2d);
+        if(!path)return;
+        glass.pen->SetColor(stageFill(glass,(.88f+.12f*card.lift)*alpha*settings.cardOpacity/100.f));
+        glass.rt->FillGeometry(path,glass.pen);
+        drawProjectedBitmap(glass,card.bitmap,project,alpha);
         path->Release();
         const RECT icon=projectedIcon(box,d);
         if(card.icon)glass.rt->DrawBitmap(card.icon,{float(icon.left),float(icon.top),float(icon.right),float(icon.bottom)},alpha);
@@ -865,6 +897,7 @@ private:
             if(!outgoing&&!c.icon&&icon)c.icon=icon(v.rt,w.icon,96);
             if(settings.perspective){drawProjection(v,c,alpha);return;}
             auto r=c.presentation(d,settings.right);D2D1_RECT_F f{float(r.left),float(r.top),float(r.right),float(r.bottom)};
+            drawRearCards(v,c,Projection{r,bool(settings.right)},alpha,false);
             const float cardAlpha=std::clamp(settings.cardOpacity,0,100)/100.0f;
             v.pen->SetColor(stageFill(v,(.88f+.12f*c.lift)*alpha*cardAlpha));v.rt->FillRoundedRectangle({f,8*d,8*d},v.pen);
             if(c.bitmap){auto size=c.bitmap->GetPixelSize();RECT dest=r;dest.bottom-=int(25*d);dest=aspectFit(size.width,size.height,dest,false);v.rt->DrawBitmap(c.bitmap,{float(dest.left),float(dest.top),float(dest.right),float(dest.bottom)},alpha);}
@@ -880,9 +913,11 @@ private:
                 if(i<2&&card.windows.size()<2)continue;
                 const auto r=rail.control(card,i);
                 const D2D1_RECT_F b{float(r.left),float(r.top),float(r.right),float(r.bottom)};
-                v.pen->SetColor(D2D1::ColorF(.08f,.09f,.11f,.87f));v.rt->FillRoundedRectangle({b,5*d,5*d},v.pen);
-                const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=(i==2?4:7)*d;
-                v.pen->SetColor(D2D1::ColorF(1,1,1,1));
+                const float x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,k=(i==2?4:6)*d;
+                const float radius=(i==2?9:11)*d;
+                v.pen->SetColor(v.scuro?D2D1::ColorF(.08f,.09f,.11f,.72f):D2D1::ColorF(.98f,.98f,1.f,.84f));
+                v.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius),v.pen);
+                v.pen->SetColor(v.inchiostro());
                 if(i==2){
                     v.rt->DrawLine({x-k,y-k},{x+k,y+k},v.pen,1.5f*d);
                     v.rt->DrawLine({x+k,y-k},{x-k,y+k},v.pen,1.5f*d);
