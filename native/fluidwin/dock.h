@@ -1178,9 +1178,7 @@ private:
                         b.data(), (DWORD)(b.size() * sizeof(wchar_t)));
     }
     bool dirty = true, inMovimento = false, appDaAggiornare = true, nascostoSchermoIntero = false, vetroDaRiposizionare = false;
-#ifdef TLAUNCHER_NATIVE_CI
     bool ciLinearDiagnostic = false;
-#endif
     bool appSchermoIntero = false;   // app (non gioco) a schermo intero: dock giu', risale dal bordo (schermoIntero)
     double ultimoAggiornamento = -10, ultimoT = 0, dtFotogramma = 1.0 / 180;
     bool mouseDentro = false, mouseSulDock = false; float mouseX = 0, mouseY = 0;
