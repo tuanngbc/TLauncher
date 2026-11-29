@@ -186,7 +186,7 @@ inline constexpr const wchar_t* RIGHE[][7] = {
 
     // ---- fluidwin.cpp ----
     {L"Exit", L"Salir", L"Quitter", L"Beenden", L"Sair", L"خروج", L"Thoát"},
-    {L"TLauncher (paused)", L"TLauncher (en pausa)", L"TLauncher (en pause)", L"TLauncher (pausiert)", L"TLauncher (pausado)", L"‏TLauncher (متوقف مؤقتًا)", L"TLauncher (đã tạm dừng)"},
+    {L"TDesk (paused)", L"TDesk (en pausa)", L"TDesk (en pause)", L"TDesk (pausiert)", L"TDesk (pausado)", L"‏TDesk (متوقف مؤقتًا)", L"TDesk (đã tạm dừng)"},
     {L"Settings…", L"Configuración…", L"Paramètres…", L"Einstellungen…", L"Configurações…", L"الإعدادات…", L"Cài đặt…"},
     {L"The app is not responding", L"La app no responde", L"L'app ne répond pas", L"Die App reagiert nicht", L"O app não está respondendo", L"التطبيق لا يستجيب", L"Ứng dụng không phản hồi"},
     {L"Pause", L"Pausar", L"Pause", L"Pausieren", L"Pausar", L"إيقاف مؤقت", L"Tạm dừng"},
