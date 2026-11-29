@@ -45,7 +45,7 @@ jobs:
           mkdir -p baseline-evidence
           cd upstream-fluidwin
           windres icona.rc -O coff -o ../baseline-evidence/icona.o
-          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt'
+          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -ltaskschd -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt'
           g++ -O2 -std=gnu++20 -Wall -municode -mwindows fluidwin.cpp ../baseline-evidence/icona.o -o ../baseline-evidence/FluidWin-reference.exe $libs -static
           cd ..
           windres -I tests tests/fluidwin-baseline.rc -O coff -o baseline-evidence/probe-manifest.o
@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native-build native-evidence
-          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt -lopengl32 -lwtsapi32 -loleacc -lnormaliz -lpdh -lusp10'
+          libs='-ld3d11 -ldxgi -ldcomp -ld3dcompiler -ld2d1 -ldwrite -ldwmapi -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lversion -lpropsys -luuid -liphlpapi -lwindowscodecs -lruntimeobject -lpowrprof -lshlwapi -ltaskschd -lshcore -lsetupapi -lwinmm -ldxva2 -lwinhttp -lcomdlg32 -lbcrypt -lopengl32 -lwtsapi32 -loleacc -lnormaliz -lpdh -lusp10'
           (cd native/fluidwin && windres icona.rc -O coff -o ../../native-build/icon.o)
           g++ -O2 -std=gnu++20 -Wall -municode -mwindows native/fluidwin/fluidwin.cpp native-build/icon.o -o native-build/TLauncher.exe $libs -static
           g++ -O2 -std=gnu++20 -Wall -DUNICODE -D_UNICODE tests/native-base-contract.cpp native-build/icon.o -o native-build/native-contract.exe $libs -static
@@ -131,6 +131,11 @@ jobs:
           & ./native-build/native-contract.exe ./native-evidence
           if ($LASTEXITCODE -ne 0) {throw "Native lifecycle contract failed: $LASTEXITCODE"}
           ./tests/native-runtime-smoke.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
+          New-Item -ItemType Directory -Force native-evidence/production | Out-Null
+          ./tests/tdesk-production-migration.ps1 -Evidence (Resolve-Path native-evidence/production).Path
+          Copy-Item native-build/TLauncher.exe native-build/TDesk.exe
+          ./tests/native-runtime-smoke.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path -Production
+          ./tests/tdesk-startup-fixture.ps1 -Exe (Resolve-Path native-build/TDesk.exe).Path -Evidence (Resolve-Path native-evidence/production).Path
       - uses: actions/download-artifact@v4
         if: (github.ref == 'refs/heads/codex/native-wallpaper-reengineering-v1.0.3' || github.ref == 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')
         with:
@@ -191,11 +196,20 @@ jobs:
             Copy-Item docs/WALLPAPER_LAYER_AUDIT.md (Join-Path $dir 'WALLPAPER_LAYER_AUDIT.md')
           }
           Copy-Item tools/native-owner-uat.ps1 $dir
-          Copy-Item tools/native-profile-library.ps1 $dir
+          Copy-Item tools/native-profile-library.ps1,tools/tdesk-migrate-production.ps1 $dir
           if ('${{ github.ref }}' -eq 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3') {'PHASE_3_STAGE_SPOTLIGHT' | Set-Content (Join-Path $dir 'PACKAGE-KIND.txt') -Encoding ascii; Copy-Item docs/PHASE3_UAT.md (Join-Path $dir 'STAGE-SPOTLIGHT-UAT.md')}
           Copy-Item tools/legacy-uat-library.ps1 $dir
           Copy-Item tools/native-resource-diagnostics.ps1,tools/native-resource-summary.ps1 $dir
           Copy-Item tools/NATIVE-RESOURCE.cmd $dir
+          $docs=Join-Path $dir 'docs'
+          New-Item -ItemType Directory -Path (Join-Path $docs 'releases'),(Join-Path $docs 'native-screenshots'),(Join-Path $docs 'demo') -Force | Out-Null
+          Copy-Item docs/releases/v1.0.3.*.md (Join-Path $docs 'releases')
+          Copy-Item docs/demo/index.html (Join-Path $docs 'demo')
+          Copy-Item README.md,README.en.md,README.zh-CN.md,CHANGELOG.md $dir
+          Copy-Item native-evidence/production/*.png (Join-Path $docs 'native-screenshots')
+          if (Test-Path native-evidence/migrated-product-spotlight.png) {Copy-Item native-evidence/migrated-product-spotlight.png (Join-Path $docs 'native-screenshots')}
+          New-Item -ItemType Directory -Path (Join-Path $dir 'assets/branding') -Force | Out-Null
+          Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir 'assets/branding') -Recurse
           '1.0.3' | Set-Content (Join-Path $dir 'VERSION.txt') -Encoding ascii
           '${{ github.sha }}' | Set-Content (Join-Path $dir 'BUILD-COMMIT.txt') -Encoding ascii
           '2f773a8733b84c7dbee88fff6628d14e9ac802b9' | Set-Content (Join-Path $dir 'UPSTREAM-COMMIT.txt') -Encoding ascii

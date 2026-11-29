@@ -86,16 +86,16 @@ static const UINT WM_APPBAR = WM_APP + 20;
 // Spazio riservato al dock (impostazione): il dock si registra come "appbar", come la barra di Windows, e le finestre
 // ingrandite si fermano sopra. Il suo HWND sta nel registro finche' la prenotazione c'e': se FluidWin termina in modo
 // anomalo, il guardiano (o il prossimo avvio, con ripristinaTutte) la toglie, altrimenti resterebbe un vuoto in basso
-static const wchar_t* const CHIAVE_APPBAR = tlauncher::registry();
+static const wchar_t* CHIAVE_APPBAR() {return tlauncher::registry();}
 static void togliAppbarRimasta() {
     DWORD h = 0, n = sizeof(h);
-    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR, L"Appbar", RRF_RT_REG_DWORD, nullptr, &h, &n) != ERROR_SUCCESS) return;
+    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR(), L"Appbar", RRF_RT_REG_DWORD, nullptr, &h, &n) != ERROR_SUCCESS) return;
     APPBARDATA ab{}; ab.cbSize = sizeof(ab); ab.hWnd = (HWND)(ULONG_PTR)h;
     // solo se quell'HWND non c'e' piu' o e' ancora il dock: un numero riusato da un'altra finestra (magari la barra di
     // un altro programma) non va toccato
     wchar_t c[64] = L"";
     if (!IsWindow(ab.hWnd) || (GetClassNameW(ab.hWnd, c, 64) && !wcscmp(c, L"TLauncher.Native.DockIcone"))) SHAppBarMessage(ABM_REMOVE, &ab);
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR, L"Appbar");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR(), L"Appbar");
 }
 static const UINT_PTR TIMER_INVIO = 7;   // "icone nascoste": Invio poco dopo Win+B
 static const UINT_PTR TIMER_BORDO = 8;   // dock nascosto: controlla se il mouse arriva sul bordo in basso
@@ -371,6 +371,7 @@ public:
     void invalidatePresentations(){
         dirty=true;for(auto& view:extraDocks){view->dirty=true;view->wake();}
     }
+    ULONGLONG firstVisiblePresent=0;
     long diagMosse = 0, diagFotogrammi = 0;   // diagnostica: movimenti del mouse ricevuti, fotogrammi disegnati
     double diagLente() const { return lente; }
 #ifdef TLAUNCHER_NATIVE_CI
@@ -659,7 +660,9 @@ public:
         const bool p = pannelloDaDisegnare(), lnc = launcherDaDisegnare();
         if (dirty || inMovimento) {
             render(t); diagFotogrammi++;
-            controllaGpu(sc->Present(vsync && !p && !lnc ? 1 : 0, 0));
+            const HRESULT presented=sc->Present(vsync && !p && !lnc ? 1 : 0, 0);
+            controllaGpu(presented);
+            if(presented==S_OK&&!firstVisiblePresent&&IsWindowVisible(icone))firstVisiblePresent=GetTickCount64();
             dirty = false;
         }
         if (p) {
@@ -1275,7 +1278,7 @@ private:
         if (!spazioRiservato || visibilityMode==2 || !attivo || !icone) {
             if (appbarOk) {
                 SHAppBarMessage(ABM_REMOVE, &ab); appbarOk = false;
-                RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR, L"Appbar");
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR(), L"Appbar");
                 scrivi("spazio del dock tolto: le finestre ingrandite arrivano in fondo");
             }
             return;
@@ -1285,7 +1288,7 @@ private:
             if (!SHAppBarMessage(ABM_NEW, &ab)) { scrivi("spazio del dock: registrazione non riuscita"); return; }
             appbarOk = true;
             const DWORD v = (DWORD)(ULONG_PTR)icone;
-            RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR, L"Appbar", REG_DWORD, &v, sizeof(v));
+            RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPBAR(), L"Appbar", REG_DWORD, &v, sizeof(v));
         }
         const int alto = (int)std::ceil(S + 2 * PAD + 2 * MARGINE);
         // (sul lato del dock: in alto e ai lati lo spazio si riserva su quel bordo)

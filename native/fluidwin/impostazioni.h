@@ -2,7 +2,7 @@
 // (dal menu dell'icona di FluidWin o dal centro di controllo). Ogni cambio si applica subito.
 #pragma once
 #include "tlauncher_identity.h"
-#include "tlauncher_identity.h"
+#include "tdesk_startup.h"
 #include "vetro.h"
 #include "motion.h"
 #include "testi.h"
@@ -83,24 +83,24 @@ constexpr DWORD COLORE_SCELTO = 0x01000000;   // segno di "colore scelto" (senza
 
 inline Valori& valori() { static Valori v; return v; }
 
-inline const wchar_t* CHIAVE = tlauncher::settingsRegistry();
+inline const wchar_t* CHIAVE() {return tlauncher::settingsRegistry();}
 
 inline DWORD leggiDword(const wchar_t* nome, DWORD predefinito) {
     DWORD v = predefinito, n = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, nome, RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) return predefinito;
+    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), nome, RRF_RT_REG_DWORD, nullptr, &v, &n) != ERROR_SUCCESS) return predefinito;
     return v;
 }
 
 inline void scriviDword(const wchar_t* nome, DWORD v) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, nome, REG_DWORD, &v, sizeof(v));
+    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_DWORD, &v, sizeof(v));
 }
 
 inline std::wstring leggiTesto(const wchar_t* nome) {
     wchar_t b[256] = L""; DWORD n = sizeof(b);
-    return RegGetValueW(HKEY_CURRENT_USER, CHIAVE, nome, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
+    return RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), nome, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
 }
 inline void scriviTesto(const wchar_t* nome, const std::wstring& v) {
-    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, nome, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+    RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
 }
 
 inline std::wstring clockKey(size_t clock,const wchar_t* field) {
@@ -145,47 +145,15 @@ inline const wchar_t* clockText(const wchar_t* vi,const wchar_t* en) {
 // Avvio con Windows: il valore "FluidWin" nella chiave Run dell'utente (come le altre app che si aprono all'accesso;
 // niente amministratore). Lo stato vero e' quello di Windows, non una nostra impostazione: l'avvio si puo' spegnere
 // anche da Gestione attivita' > App di avvio, che lo segna in StartupApproved (primo byte dispari = spento)
-inline const wchar_t* CHIAVE_RUN = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-inline const wchar_t* CHIAVE_APPROVATO = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
-
-inline std::wstring comandoAvvio() {
-    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH);
-    return L"\"" + std::wstring(p) + L"\"";
-}
-
-// comando registrato ("" se non c'e')
-inline std::wstring comandoRegistrato() {
-    if (tlauncher::trial()) return L"";
-    wchar_t b[MAX_PATH + 16] = L""; DWORD n = sizeof(b);
-    return RegGetValueW(HKEY_CURRENT_USER, CHIAVE_RUN, L"TLauncher", RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS ? b : L"";
-}
-
-inline bool avvioAttivo() {
-    if (comandoRegistrato().empty()) return false;
-    BYTE a[12] = {}; DWORD n = sizeof(a);
-    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE_APPROVATO, L"TLauncher", RRF_RT_REG_BINARY, nullptr, a, &n) == ERROR_SUCCESS && (a[0] & 1)) return false;
-    return true;
-}
-
+inline bool avvioAttivo() {return tdeskstartup::enabled();}
 inline void impostaAvvio(bool si) {
-    if (tlauncher::trial()) return; // Never alter production startup from UAT.
-    if (si) {
-        const std::wstring c = comandoAvvio();
-        RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_RUN, L"TLauncher", REG_SZ, c.c_str(), (DWORD)((c.size() + 1) * sizeof(wchar_t)));
-        // se era stato spento da Gestione attivita', torna acceso anche li'
-        const BYTE acceso[12] = {2};
-        RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPROVATO, L"TLauncher", REG_BINARY, acceso, sizeof(acceso));
-    } else {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_RUN, L"TLauncher");
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_APPROVATO, L"TLauncher");
-    }
+    if(tlauncher::trial())return;
+    tdeskstartup::configure(si);
+    valori().avvio=tdeskstartup::enabled();
 }
-
 inline void carica() {
     Valori& v = valori();
     v.avvio = avvioAttivo();
-    // cartella di FluidWin spostata: l'avvio punta al FluidWin di adesso
-    if (v.avvio && comandoRegistrato() != comandoAvvio()) impostaAvvio(true);
     for(size_t i=0;i<v.clocks.size();++i)v.clocks[i]=readClock(i);
     v.gelatina = leggiDword(L"Gelatina", 1); v.genio = leggiDword(L"Genio", 1); v.chiusura = leggiDword(L"Chiusura", 1);
     v.motionPolicy=int(std::min<DWORD>(leggiDword(L"MotionPolicy",0),2));
@@ -272,8 +240,8 @@ inline void carica() {
     v.cursore = leggiTesto(L"Cursore");
     if (!cursori::esiste(v.cursore)) v.cursore.clear();   // (pacchetto cancellato a mano dalla cartella)
     // la capsula dei tasti non c'e' piu' (1.1.1): via i suoi valori rimasti dalle versioni prima
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"Capsula");
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"CapsulaMisura");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"Capsula");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"CapsulaMisura");
 }
 
 inline void salva() {

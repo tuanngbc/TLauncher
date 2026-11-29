@@ -34,7 +34,7 @@ inline constexpr Sfondo ELENCO[] = {
     {203, L"TLauncher-Native-Pastello.jpg", L"Pastello", L"Pastel"},
 };
 inline constexpr int N = (int)(sizeof(ELENCO) / sizeof(ELENCO[0]));
-inline const wchar_t* CHIAVE = tlauncher::registry();
+inline const wchar_t* CHIAVE() {return tlauncher::registry();}
 
 // {C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD}: la classe DesktopWallpaper della shell
 inline const CLSID CLSID_SFONDO = {0xC2CF3110, 0x460E, 0x4FC1, {0xB9, 0xD0, 0x8A, 0x1C, 0x0C, 0x9C, 0xC4, 0xBD}};
@@ -212,8 +212,8 @@ inline int attualeNostro() { Stato s; return leggi(s) ? s.nostro() : -1; }
 
 // ---- lo sfondo di prima, nel registro: SfondoTuoTipo, SfondoTuo (stringhe: schermo e immagine alternati, o le immagini
 // della presentazione), SfondoTuoPosizione, SfondoTuoColore ----
-inline void scriviDword(const wchar_t* nome, DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, nome, REG_DWORD, &v, sizeof(v)); }
-inline DWORD leggiDword(const wchar_t* nome, DWORD def) { DWORD v = def, n = sizeof(v); return RegGetValueW(HKEY_CURRENT_USER, CHIAVE, nome, RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS ? v : def; }
+inline void scriviDword(const wchar_t* nome, DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_DWORD, &v, sizeof(v)); }
+inline DWORD leggiDword(const wchar_t* nome, DWORD def) { DWORD v = def, n = sizeof(v); return RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), nome, RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS ? v : def; }
 
 inline Stato tuo() {
     Stato s;
@@ -222,10 +222,10 @@ inline Stato tuo() {
     s.posizione = (int)leggiDword(L"SfondoTuoPosizione", DWPOS_FILL);
     s.colore = leggiDword(L"SfondoTuoColore", 0);
     DWORD n = 0;
-    if (s.tipo != NESSUNO && RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuo", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &n) == ERROR_SUCCESS && n < 256 * 1024) {
+    if (s.tipo != NESSUNO && RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuo", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &n) == ERROR_SUCCESS && n < 256 * 1024) {
         std::vector<wchar_t> b(n / sizeof(wchar_t) + 2, L'\0');
         DWORD cap = (DWORD)((b.size() - 2) * sizeof(wchar_t));
-        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuo", RRF_RT_REG_MULTI_SZ, nullptr, b.data(), &cap) == ERROR_SUCCESS) {
+        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuo", RRF_RT_REG_MULTI_SZ, nullptr, b.data(), &cap) == ERROR_SUCCESS) {
             std::vector<std::wstring> v;
             for (const wchar_t* p = b.data(); p < b.data() + b.size() && *p; p += wcslen(p) + 1) v.emplace_back(p);
             if (s.tipo == IMMAGINI) for (size_t k = 0; k + 1 < v.size(); k += 2) s.schermi.push_back({v[k], v[k + 1]});
@@ -270,11 +270,11 @@ inline bool ricordaTuo(Stato s) {
     // (R20261121-002419-S6). Il tipo resta per ultimo: un salvataggio a meta' lascia il record di prima
     const DWORD byte = (DWORD)(multi.size() * sizeof(wchar_t));
     if (byte >= 256 * 1024) return false;
-    if (RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuo", REG_MULTI_SZ, multi.data(), byte) != ERROR_SUCCESS) return false;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuo", REG_MULTI_SZ, multi.data(), byte) != ERROR_SUCCESS) return false;
     const DWORD pos = (DWORD)s.posizione, col = s.colore, tipo = (DWORD)s.tipo;
-    return RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuoPosizione", REG_DWORD, &pos, sizeof(pos)) == ERROR_SUCCESS &&
-           RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuoColore", REG_DWORD, &col, sizeof(col)) == ERROR_SUCCESS &&
-           RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SfondoTuoTipo", REG_DWORD, &tipo, sizeof(tipo)) == ERROR_SUCCESS;
+    return RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuoPosizione", REG_DWORD, &pos, sizeof(pos)) == ERROR_SUCCESS &&
+           RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuoColore", REG_DWORD, &col, sizeof(col)) == ERROR_SUCCESS &&
+           RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SfondoTuoTipo", REG_DWORD, &tipo, sizeof(tipo)) == ERROR_SUCCESS;
 }
 
 // mette il file come sfondo di tutti gli schermi, "Riempi" (nel thread di chi chiama, con COM). Non riuscito: posizione

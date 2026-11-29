@@ -11,6 +11,8 @@
 
 TDesk là tên mới của dự án TLauncher kể từ v1.0.3. Các bản trước vẫn mang tên TLauncher.
 
+**TDesk 1.0.3 (đang nghiệm thu):** [Tính năng native, cài đặt, nâng cấp, rollback và giới hạn](docs/releases/v1.0.3.vi.md). Phần ảnh và hướng dẫn bên dưới lưu lại trải nghiệm của bản 1.0.2; bản native mới có ảnh chứng minh riêng trong CI.
+
 <p align="center">
   <a href="https://github.com/tuanngbc/TLauncher/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tuanngbc/TLauncher?label=release"></a>
   <a href="https://github.com/tuanngbc/TLauncher/releases/latest"><img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows%2011-x64-0078D4"></a>

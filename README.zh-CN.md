@@ -11,6 +11,8 @@
 
 从 v1.0.3 起，TLauncher 项目更名为 TDesk。此前的版本继续使用 TLauncher 名称。
 
+**TDesk 1.0.3（待验收）：** [原生功能、安装、升级、回退及限制](docs/releases/v1.0.3.zh-CN.md)。下方历史截图和指南描述 1.0.2；新版原生截图由 CI 单独收集。
+
 <p align="center">
   <a href="https://github.com/tuanngbc/TLauncher/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tuanngbc/TLauncher?label=release"></a>
   <a href="https://github.com/tuanngbc/TLauncher/releases/latest"><img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows%2011-x64-0078D4"></a>

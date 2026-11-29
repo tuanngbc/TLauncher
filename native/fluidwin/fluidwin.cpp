@@ -377,7 +377,7 @@ static bool gDockOk = false;
 // px a 96 dpi: angoli delle finestre di Windows 11 (quelli di DWM). Per arrotondarli di piu' c'e' solo la mod di
 // Windhawk "Custom Window Corner Radius": FluidWin non li simula piu' (due metodi insieme si sovrapponevano)
 static const int RAGGIO_ANGOLI = 8;
-static const wchar_t* CHIAVE_FLUIDWIN = tlauncher::registry();   // stato originale della barra di Windows, per il recupero
+static const wchar_t* CHIAVE_FLUIDWIN() {return tlauncher::registry();}   // stato originale della barra di Windows, per il recupero
 static const wchar_t* NOME_ISTANZA = L"Local\\TLauncher.Native.Istanza";   // mutex dell'istanza unica (anche il guardiano)
 // evento che un FluidWin crea finito il ripristino iniziale e tiene aperto finche' vive (il guardiano non lo apre mai
 // per tenerlo: con il FluidWin morto sparisce da solo)
@@ -666,10 +666,10 @@ static void rendiVisibileFinestra(HWND h) {
 // Rimette la barra di Windows com'era prima del dock (se FluidWin si e' chiuso male lo fa il guardiano)
 static void ripristinaBarra() {
     DWORD stato = 0, n = sizeof(stato);
-    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN, L"StatoBarra", RRF_RT_REG_DWORD, nullptr, &stato, &n) != ERROR_SUCCESS) return;
+    if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN(), L"StatoBarra", RRF_RT_REG_DWORD, nullptr, &stato, &n) != ERROR_SUCCESS) return;
     APPBARDATA tb{}; tb.cbSize = sizeof(tb); tb.lParam = stato;
     SHAppBarMessage(ABM_SETSTATE, &tb);
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN, L"StatoBarra");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN(), L"StatoBarra");
 }
 
 // false: non salvato. Allora il dock non mette la barra a scomparsa: dopo un crash il guardiano non saprebbe com'era
@@ -677,7 +677,7 @@ static void ripristinaBarra() {
 static bool salvaStatoBarra() {
     APPBARDATA tb{}; tb.cbSize = sizeof(tb);
     const DWORD stato = (DWORD)SHAppBarMessage(ABM_GETSTATE, &tb);
-    return RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN, L"StatoBarra", REG_DWORD, &stato, sizeof(stato)) == ERROR_SUCCESS;
+    return RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE_FLUIDWIN(), L"StatoBarra", REG_DWORD, &stato, sizeof(stato)) == ERROR_SUCCESS;
 }
 
 // Con il dock la barra di Windows sparisce del tutto (non risale neanche col mouse in fondo allo schermo):
@@ -4040,13 +4040,17 @@ static void pauseCaptureTool(){
     },LPARAM(GetProcessId(process)));
 }
 static shortcuts::Binding gSpotlightHotkey{TASTO_SPOTLIGHT,0x536c},gStageHotkey{TASTO_STAGE,0x536d};
+static ULONGLONG gStartupEntry=0;
+static bool gStartupDockPresented=false,gStartupWallpaperPresented=false,gStartupSpotlightOpened=false;
 static void apriSpotlight() {
     const auto& s=impostazioni::valori();
     if(!s.spotlightEnabled)return;
     if(s.spotlightMode==0){if(gDockOk)gDock.apriLauncher();return;}
     if(s.spotlightMode==3){INPUT input[4]{};for(auto& k:input)k.type=INPUT_KEYBOARD;input[0].ki.wVk=VK_CONTROL;input[1].ki.wVk=VK_ESCAPE;input[2].ki.wVk=VK_ESCAPE;input[2].ki.dwFlags=KEYEVENTF_KEYUP;input[3].ki.wVk=VK_CONTROL;input[3].ki.dwFlags=KEYEVENTF_KEYUP;SendInput(4,input,sizeof(INPUT));return;}
     if(!gRicerca.aperta())gRicerca.fullscreen=s.spotlightMode==2;
+    const auto openedAt=GetTickCount64();
     gRicerca.apri();
+    if(!gStartupSpotlightOpened&&gRicerca.aperta()){gStartupSpotlightOpened=true;logf("STARTUP spotlight_first_open_dispatch_ms=%llu",GetTickCount64()-openedAt);}
 }
 static banner::Banner gBanner;
 static impostazioni::Finestra gImpostazioni;
@@ -4071,6 +4075,7 @@ static void wallpaperTick() {
             if (weather.meteoOk) snapshot.weather = wallpaper::fromWmo(weather.codice, (float)weather.vento, latitude, longitude); }
     }
     gWallpaper->tick(std::move(snapshot));
+    if(gLog&&gStartupEntry&&!gStartupWallpaperPresented&&gWallpaper->enabled()&&gWallpaper->metrics().frames){gStartupWallpaperPresented=true;logf("STARTUP wallpaper_first_frame_observed_ms=%llu",GetTickCount64()-gStartupEntry);}
     if(gLog&&gWallpaper->enabled()){static ULONGLONG at=0;const auto now=GetTickCount64();if(now-at>=10000){at=now;const auto m=gWallpaper->metrics();
         logf("wallpaper: mode=%s adapter=%ls monitors=%zu scenes=%zu targets=%zu contexts=%zu devices=%zu fps=%.2f/%d cpu_ms=%.3f gpu_ms=%.3f readback_Bps=%.0f texture_bytes=%llu surface_bytes=%llu missed=%llu",m.presentation.c_str(),m.adapter.c_str(),m.surfaces,m.scenes,m.targets,m.contexts,m.devices,m.fps,m.fpsTarget,m.lastFrameMs,m.gpuMs,m.readbackPerSecond,(unsigned long long)m.textureBytes,(unsigned long long)m.surfaceBytes,(unsigned long long)m.missed);}}
 }
@@ -4747,6 +4752,7 @@ static void unFotogramma() {
     // altrimenti DwmFlush
     bool atteso = gGenio.visibile && !gGenio.perso;
     if (gDockOk && gDock.serveFotogramma()) { gDock.disegna(t, !atteso); atteso = true; }
+    if(gLog&&gStartupEntry&&!gStartupDockPresented&&gDockOk&&gDock.firstVisiblePresent){gStartupDockPresented=true;logf("STARTUP dock_first_visible_present_ms=%llu",gDock.firstVisiblePresent-gStartupEntry);}
     if (!atteso) DwmFlush();
     if (!daDisegnare()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     // GPU persa (driver aggiornato o riavviato): dock e genio non si disegnano piu', FluidWin si riavvia
@@ -4756,18 +4762,59 @@ static void unFotogramma() {
 // ---------------------------------------------------------------------------------------------
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
-    const auto startupEntry=GetTickCount64();
-    // Validate the isolated owner profile before recovery, COM, hooks or GPU.
-    if (!tlauncher::validateTrial()) return 2;
-    if (wcsstr(GetCommandLineW(), L"--quit")) {
-        if (HWND target=FindWindowW(L"TLauncher.Native.Messaggi", nullptr)) PostMessageW(target, WM_CLOSE, 0, 0);
+    const auto startupEntry=GetTickCount64();gStartupEntry=startupEntry;
+    int argc=0;
+    wchar_t** argv=CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 2;
+    bool quit=false, explicitTrial=false;int startupChange=-1;
+    for(int i=1;i<argc;++i) {
+        if (!wcscmp(argv[i],L"--quit")) quit=true;
+        if (!wcscmp(argv[i],L"--startup-enable")) startupChange=1;
+        if (!wcscmp(argv[i],L"--startup-disable")) startupChange=0;
+        if (!wcscmp(argv[i],L"--trial-dir")) {
+            if (explicitTrial || ++i>=argc || !argv[i][0] ||
+                (tlauncher::trial() && _wcsicmp(tlauncher::environment(L"TLAUNCHER_NATIVE_TRIAL_DIR").c_str(),argv[i])) ||
+                !SetEnvironmentVariableW(L"TLAUNCHER_NATIVE_TRIAL_DIR",argv[i])) {LocalFree(argv);return 2;}
+            explicitTrial=true;
+        }
+    }
+    struct MigrationGate {
+        HANDLE handle=nullptr;bool held=false;
+        void close(){if(held){ReleaseMutex(handle);held=false;}if(handle){CloseHandle(handle);handle=nullptr;}}
+        ~MigrationGate(){close();}
+    } migration;
+    if (!tlauncher::trial()) {
+        migration.handle=CreateMutexW(nullptr,FALSE,L"Local\\TDesk.Production.Migration");
+        if(!migration.handle){LocalFree(argv);return 3;}
+        const DWORD result=WaitForSingleObject(migration.handle,0);
+        migration.held=result==WAIT_OBJECT_0||result==WAIT_ABANDONED;
+        if(!migration.held){LocalFree(argv);return 3;}
+    }
+    if (!(tlauncher::trial() ? tlauncher::validateTrial() : tlauncher::validateProduction(!quit))) {
+        LocalFree(argv);
+        return 2;
+    }
+    const std::wstring quitIdentity=std::wstring(L"TDesk.Profile.")+
+        (tlauncher::trial() ? tlauncher::profile() : L"Production");
+    if (quit) {
+        if (HWND target=FindWindowW(L"TLauncher.Native.Messaggi", nullptr))
+            if(GetPropW(target,quitIdentity.c_str())) PostMessageW(target, WM_CLOSE, 0, 0);
+        LocalFree(argv);
         return 0;
+    }
+    if(startupChange>=0){
+        LocalFree(argv);
+        if(tlauncher::trial())return 2;
+        const HRESULT initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        if(FAILED(initialized))return 2;
+        const bool ok=tdeskstartup::configure(startupChange!=0);
+        CoUninitialize();
+        return ok?0:2;
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(nullptr);   // COM a thread singolo + trascinamento OLE (file sul cestino del dock, pila dei Download)   // icone e collegamenti del dock passano dalla shell
     LARGE_INTEGER f; QueryPerformanceFrequency(&f); gFreq = (double)f.QuadPart;
 
-    int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool riavviato = false, vuoleLog = false;
     HANDLE prima = nullptr;   // il FluidWin di prima in un riavvio (--dopo): finche' vive il suo "pronto" non conta
     for (int i = 1; argv && i < argc; i++) {
@@ -4779,6 +4826,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             const HANDLE ferma = i + 3 < argc ? (HANDLE)(UINT_PTR)wcstoull(argv[i + 3], nullptr, 10) : nullptr;
             LocalFree(argv);
             if (prima) CloseHandle(prima);   // (solo con --dopo prima di --guardiano, che FluidWin non scrive mai)
+            migration.close();
             return g ? guardiano(pid, proc, ferma) : lanciaGuardiano(pid, proc, ferma);
         }
         // riavvio (vedi riavvia): prima si aspetta che il FluidWin di prima abbia finito di rimettere tutto a posto
@@ -4795,6 +4843,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // FluidWin finisce: esiste gia' ma nessuno lo possiede = un guardiano sta finendo (o ha finito) il suo ripristino,
     // si aspetta un poco che lo lasci. Prima il FluidWin nuovo poteva partire mentre il guardiano di quello vecchio
     // rimetteva in vista la barra e le finestre sopra di lui (R20261121-001054-S14)
+    // Do not operate the desktop alongside the previous Rust shell.
+    if (HANDLE legacy=OpenMutexW(SYNCHRONIZE,FALSE,L"TuanpcDesk_Singleton")) {
+        CloseHandle(legacy);
+        return 3;
+    } else if (GetLastError()!=ERROR_FILE_NOT_FOUND) return 3;
     HANDLE mutex = CreateMutexW(nullptr, TRUE, NOME_ISTANZA);
     if (!mutex) return 0;
     // Un FluidWin acceso ha il segnale "pronto": allora si esce subito. Senza, il mutex lo tiene un guardiano che
@@ -4815,6 +4868,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         if (!preso) { if (prima) CloseHandle(prima); return 0; }   // un altro FluidWin e' acceso davvero
     }
+    migration.close();
     if (prima) CloseHandle(prima);
     // il registro si apre solo ora: una seconda copia avviata per sbaglio svuoterebbe quello della prima
     // (dopo un riavvio continua quello di prima)
@@ -4870,6 +4924,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WNDCLASSW wm{}; wm.lpfnWndProc = procMessaggi; wm.hInstance = inst; wm.lpszClassName = L"TLauncher.Native.Messaggi";
     RegisterClassW(&wm);
     gMessaggi = CreateWindowExW(0, wm.lpszClassName, L"TLauncher", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    if (gMessaggi) SetPropW(gMessaggi,quitIdentity.c_str(),(HANDLE)(UINT_PTR)1);
     gWallpaper = std::make_unique<wallpaper::Controller>();
     gWallpaperInput = gWallpaper->enabled(); wallpaperSubscriptions(gWallpaper->enabled());
     // The existing wallpaper timer starts rendering after essential UI and hooks are configured.
@@ -5024,6 +5079,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     // ciclo principale: messaggi quando non c'e' niente da animare, un passo per fotogramma del compositore quando si anima
     SetTimer(gMessaggi,TIMER_SPOTLIGHT_PREFETCH,1500,nullptr);
+    logf("STARTUP full_message_loop_ready_ms=%llu",GetTickCount64()-startupEntry);
     MSG msg;
     bool attivo = true;
     while (attivo) {

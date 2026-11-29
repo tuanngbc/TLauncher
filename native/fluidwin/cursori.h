@@ -42,9 +42,7 @@ constexpr int MAX_VOCI = 2000;
 inline const wchar_t* SEGNO = L"CursoriAttivi";   // in HKCU\Software\FluidWin: cursori di FluidWin applicati
 
 inline std::wstring cartella() {
-    wchar_t p[MAX_PATH] = L"";
-    ExpandEnvironmentStringsW(L"%TLAUNCHER_NATIVE_TRIAL_DIR%\\Cursori", p, MAX_PATH);
-    return p;
+    return (std::filesystem::path(tlauncher::profile())/L"Cursori").wstring();
 }
 
 inline std::wstring minuscolo(std::wstring s) { for (auto& c : s) c = (wchar_t)std::towlower(c); return s; }

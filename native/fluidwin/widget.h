@@ -117,18 +117,18 @@ public:
     Dati() {
         InitializeCriticalSection(&cs);
         wchar_t b[128]; DWORD n = sizeof(b);
-        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"MeteoCitta", RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && b[0]) {
+        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"MeteoCitta", RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && b[0]) {
             wchar_t la[32], lo[32]; DWORD nl = sizeof(la), no = sizeof(lo);
-            if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"MeteoLat", RRF_RT_REG_SZ, nullptr, la, &nl) == ERROR_SUCCESS &&
-                RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"MeteoLon", RRF_RT_REG_SZ, nullptr, lo, &no) == ERROR_SUCCESS) {
+            if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"MeteoLat", RRF_RT_REG_SZ, nullptr, la, &nl) == ERROR_SUCCESS &&
+                RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"MeteoLon", RRF_RT_REG_SZ, nullptr, lo, &no) == ERROR_SUCCESS) {
                 const double a = _wtof(la), o = _wtof(lo);
                 if (a >= -90 && a <= 90 && o >= -180 && o <= 180 && (a != 0 || o != 0)) { citta = b; lat = a; lon = o; }
             }
         }
         DWORD v = 0; n = sizeof(v);
-        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"NotizieFonte", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v <= F_NESSUNA) fonte = (int)v;
+        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"NotizieFonte", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v <= F_NESSUNA) fonte = (int)v;
         v = 0; n = sizeof(v);
-        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"MeteoUnita", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v <= U_FAHRENHEIT) unita = (int)v;
+        if (RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"MeteoUnita", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v <= U_FAHRENHEIT) unita = (int)v;
     }
 
     // la fonte vera (F_AUTO risolta con la lingua di adesso), F_NESSUNA se le notizie sono spente
@@ -222,7 +222,7 @@ public:
     }
 
 private:
-    inline static const wchar_t* CHIAVE = tlauncher::settingsRegistry();
+    inline static const wchar_t* CHIAVE() {return tlauncher::settingsRegistry();}
     struct Richiesta {
         double lat = 1000, lon = 1000; int fonte = -1;   // (1000: nessuna richiesta ancora)
         bool operator==(const Richiesta& o) const { return lat == o.lat && lon == o.lon && fonte == o.fonte; }
@@ -267,9 +267,9 @@ private:
     }
 
     static void scriviTesto(const wchar_t* nome, const std::wstring& v) {
-        RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, nome, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+        RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
     }
-    static void scriviNumero(const wchar_t* nome, DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, nome, REG_DWORD, &v, sizeof(v)); }
+    static void scriviNumero(const wchar_t* nome, DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), nome, REG_DWORD, &v, sizeof(v)); }
 
     static std::string scarica(const wchar_t* host, const std::wstring& percorso) {
         std::string out;

@@ -26,7 +26,7 @@ inline std::function<void(const char*)>& registro() { static std::function<void(
 inline void scrivi(const char* s) { if (registro()) registro()(s); }
 
 // ---- Snap di Windows ----
-inline const wchar_t* CHIAVE = tlauncher::registry();
+inline const wchar_t* CHIAVE() {return tlauncher::registry();}
 inline bool& spentoDaNoi() { static bool b = false; return b; }
 
 // lettura che distingue "non si sa" da "spento" (R20261116-011042-S1): false se la lettura non riesce
@@ -44,7 +44,7 @@ inline bool spegniSnap() {
     if (!prima) return true;
     const DWORD uno = 1;
     // prima il segno: se FluidWin cade subito dopo, il guardiano sa cosa rimettere
-    if (RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SnapDaRimettere", REG_DWORD, &uno, sizeof(uno)) != ERROR_SUCCESS) { scrivi("affianca: segno non scritto, lo Snap di Windows resta acceso"); return false; }
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SnapDaRimettere", REG_DWORD, &uno, sizeof(uno)) != ERROR_SUCCESS) { scrivi("affianca: segno non scritto, lo Snap di Windows resta acceso"); return false; }
     // (il valore va in pvParam, come dice la documentazione di SPI_SETWINARRANGING; si mette anche in uiParam, che
     // misurato Windows legge pure: R20261116-010212-S1)
     bool acceso = true;
@@ -52,18 +52,18 @@ inline bool spegniSnap() {
     const bool letto = fatto && leggiSnap(acceso);
     // spento, o spento senza poterlo rileggere: si tiene il segno (meglio rimettere una volta di troppo che mai)
     if (fatto && (!letto || !acceso)) { spentoDaNoi() = true; scrivi(letto ? "affianca: Snap di Windows spento (solo per la sessione)" : "affianca: Snap di Windows spento (stato non riletto, segno tenuto)"); return true; }
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SnapDaRimettere"); scrivi("affianca: Snap di Windows non spento");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SnapDaRimettere"); scrivi("affianca: Snap di Windows non spento");
     return false;
 }
 // lo rimette se l'aveva spento FluidWin (anche un FluidWin di prima caduto: c'e' il segno)
 inline void rimettiSnap() {
     DWORD v = 0, n = sizeof(v);
-    const bool segno = RegGetValueW(HKEY_CURRENT_USER, CHIAVE, L"SnapDaRimettere", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v;
+    const bool segno = RegGetValueW(HKEY_CURRENT_USER, CHIAVE(), L"SnapDaRimettere", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS && v;
     if (!segno && !spentoDaNoi()) return;
     // il segno si toglie solo se lo Snap risulta davvero acceso dopo (riletto)
     bool acceso = false;
     if (SystemParametersInfoW(SPI_SETWINARRANGING, TRUE, (PVOID)(UINT_PTR)TRUE, SPIF_SENDCHANGE) && leggiSnap(acceso) && acceso) {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE, L"SnapDaRimettere");
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, CHIAVE(), L"SnapDaRimettere");
         spentoDaNoi() = false;
         scrivi("affianca: Snap di Windows rimesso");
     } else scrivi("affianca: Snap di Windows non rimesso (riprova al prossimo giro)");

@@ -32,7 +32,7 @@
 namespace banner {
 
 inline const wchar_t* IMPOST = L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\";
-inline const wchar_t* COPIA = tlauncher::bannerRegistry();
+inline const wchar_t* COPIA() {return tlauncher::bannerRegistry();}
 
 // spegne il banner di Windows per questa app, ricordando com'era (una volta sola per app). ShowBanner si cambia solo
 // se la copia del valore di prima e' stata scritta: senza copia non si saprebbe piu' come rimetterlo (audit FW-AUDIT-009)
@@ -43,7 +43,7 @@ inline const wchar_t* COPIA = tlauncher::bannerRegistry();
 inline void spegniBannerWindows(const std::wstring& aumid) {
     if (aumid.empty()) return;
     DWORD x = 0, n = sizeof(x);
-    const LSTATUS ec = RegGetValueW(HKEY_CURRENT_USER, COPIA, aumid.c_str(), RRF_RT_REG_DWORD, nullptr, &x, &n);
+    const LSTATUS ec = RegGetValueW(HKEY_CURRENT_USER, COPIA(), aumid.c_str(), RRF_RT_REG_DWORD, nullptr, &x, &n);
     const std::wstring k = IMPOST + aumid;
     if (ec == ERROR_SUCCESS) {
         // copia gia' salvata: se lo zero non era stato scritto (errore di un momento) si riprova, la copia buona resta
@@ -62,7 +62,7 @@ inline void spegniBannerWindows(const std::wstring& aumid) {
     const LSTATUS es = RegGetValueW(HKEY_CURRENT_USER, k.c_str(), L"ShowBanner", RRF_RT_REG_DWORD, nullptr, &prima, &n);
     if (es == ERROR_FILE_NOT_FOUND) prima = 0xFFFFFFFF;
     else if (es != ERROR_SUCCESS) return;   // ShowBanner illeggibile o non DWORD: non e' nostro da cambiare
-    if (RegSetKeyValueW(HKEY_CURRENT_USER, COPIA, aumid.c_str(), REG_DWORD, &prima, sizeof(prima)) != ERROR_SUCCESS) return;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, COPIA(), aumid.c_str(), REG_DWORD, &prima, sizeof(prima)) != ERROR_SUCCESS) return;
     DWORD zero = 0; RegSetKeyValueW(HKEY_CURRENT_USER, k.c_str(), L"ShowBanner", REG_DWORD, &zero, sizeof(zero));
 }
 
@@ -118,7 +118,7 @@ inline void spegniBannerTutte() {
 // -1: la chiave delle copie c'e' ma non si apre (niente ripristinato: prima tornava 0, cioe' "tutto rimesso", R20261112-190918-S2)
 inline int ripristinaBannerWindows() {
     HKEY c = nullptr;
-    const LSTATUS eo = RegOpenKeyExW(HKEY_CURRENT_USER, COPIA, 0, KEY_READ | KEY_SET_VALUE, &c);
+    const LSTATUS eo = RegOpenKeyExW(HKEY_CURRENT_USER, COPIA(), 0, KEY_READ | KEY_SET_VALUE, &c);
     if (eo == ERROR_FILE_NOT_FOUND) return 0;   // nessuna copia: niente da rimettere
     if (eo != ERROR_SUCCESS) return -1;
     std::vector<std::pair<std::wstring, DWORD>> lista;
@@ -143,7 +143,7 @@ inline int ripristinaBannerWindows() {
     DWORD valori = 1, sotto = 1;
     const bool vuota = RegQueryInfoKeyW(c, nullptr, nullptr, nullptr, &sotto, nullptr, nullptr, &valori, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS && !valori && !sotto;
     RegCloseKey(c);
-    if (vuota) RegDeleteKeyW(HKEY_CURRENT_USER, COPIA);
+    if (vuota) RegDeleteKeyW(HKEY_CURRENT_USER, COPIA());
     return restano;
 }
 

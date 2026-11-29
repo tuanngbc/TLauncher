@@ -36,7 +36,7 @@ public:
             c.displays[m.id]=a;}
         validate(c);return c;
     }
-    bool save(Config c){if(future||!tlauncher::validateTrial()||!regularPath(file)||!regularPath(file.wstring()+L".bak"))return false;validate(c);
+    bool save(Config c){if(future||!(tlauncher::trial()?tlauncher::validateTrial():tlauncher::validateProduction(false))||!regularPath(file)||!regularPath(file.wstring()+L".bak"))return false;validate(c);
         auto set=[&](const std::string&k,double v){std::ostringstream s;s.imbue(std::locale::classic());s.precision(12);s<<v;fields[k]=s.str();};
         set("schema",1);set("enabled",c.enabled);set("paused",c.paused);set("fps",c.fps);fields["scene"]=catalog()[c.scene].id;set("pauseCovered",c.pauseCovered);set("layout",int(c.layout));set("weather",int(c.weather));set("solar",c.solar);set("clockLighting",c.clockLighting);set("resolution",c.resolution);set("hour",c.manualHour);set("wind",c.wind);
         for(size_t i=0;i<catalog().size();++i){const auto&s=catalog()[i];for(const auto&p:s.params)set(std::string("param.")+s.id+"."+p.key,parameter(c,int(i),p.key));}

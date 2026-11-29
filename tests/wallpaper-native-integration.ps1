@@ -58,6 +58,8 @@ foreach($mode in 'accepted-baseline','wallpaper-disabled','wallpaper-enabled'){
  $env:TLAUNCHER_NATIVE_TRIAL_DIR=$profile;$env:GALLIUM_DRIVER='llvmpipe';$env:LIBGL_ALWAYS_SOFTWARE='true'
  $key='HKCU:\Software\TLauncher\NativeBase\Profiles\'+[IO.Path]::GetFileName($profile)+'\Impostazioni'
  New-Item -Path $key -Force|Out-Null;New-ItemProperty -Path $key -Name Lingua -PropertyType DWord -Value 1 -Force|Out-Null
+ New-ItemProperty -Path $key -Name DockAutoNascosto -PropertyType DWord -Value 0 -Force|Out-Null
+ New-ItemProperty -Path $key -Name DockVisibility -PropertyType DWord -Value 0 -Force|Out-Null
  $startup=[Collections.Generic.List[object]]::new();$candidate=$null;$failed=$false
  try{
   foreach($launch in 'first-observed','warm'){
@@ -66,7 +68,16 @@ foreach($mode in 'accepted-baseline','wallpaper-disabled','wallpaper-enabled'){
    Write-Host "Starting $mode $launch with isolated profile $profile"
    $candidate=Start-Process -FilePath $runtimeExe -ArgumentList @('--trial-dir',('"'+$profile+'"'),'--log') -WorkingDirectory $runtime -WindowStyle Hidden -PassThru
    Wait-For { if($candidate.HasExited){throw "Exited before message window: $($candidate.ExitCode)"};(Main-Window) -ne [IntPtr]::Zero } 'message window'
-   $startup.Add([pscustomobject]@{launch=$launch;messageWindowMs=$watch.Elapsed.TotalMilliseconds})
+   $mainMs=$watch.Elapsed.TotalMilliseconds
+   Wait-For {[WallpaperIntegration]::IsWindowVisible([WallpaperIntegration]::Window('TLauncher.Native.DockIcone'))} 'visible Dock'
+   $dockMs=$watch.Elapsed.TotalMilliseconds
+   $stageVisible=[WallpaperIntegration]::IsWindowVisible([WallpaperIntegration]::Window('TLauncher.Native.Stage'))
+   $wallMs=$null
+   if($mode -eq 'wallpaper-enabled'){
+       Wait-For {[WallpaperIntegration]::WallpaperCount($true) -gt 0} 'visible wallpaper presentation'
+       $wallMs=$watch.Elapsed.TotalMilliseconds
+   }
+   $startup.Add([pscustomobject]@{launch=$launch;messageWindowMs=$mainMs;dockVisibleObservedMs=$dockMs;stageVisibleAtDock=$stageVisible;wallpaperVisibleObservedMs=$wallMs})
    if($mode -eq 'wallpaper-enabled'){Wait-For {[WallpaperIntegration]::WallpaperCount($true) -gt 0} 'visible wallpaper presentation'}
    elseif([WallpaperIntegration]::WallpaperCount($false) -ne 0){throw 'Disabled module created wallpaper windows'}
    if($launch -eq 'first-observed'){
