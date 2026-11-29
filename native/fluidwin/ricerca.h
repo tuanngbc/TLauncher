@@ -119,7 +119,7 @@ public:
     // Providers own only Work, never Ricerca or its HWND/D2D objects. Cancelling
     // is immediate even if a Shell provider takes time to return.
     void ferma() {
-        apertaOra=chiudendo=false;annullaLavoro();attendiLavoro();onda.chiudi();
+        apertaOra=chiudendo=false;annullaLavoro();attendiLavoro();onda.interrompi();onda.avvisa=nullptr;
         if(v.fin){for(UINT id=1;id<=5;++id)KillTimer(v.fin,id);vetro::fermaBattito(v.fin,1);if(GetCapture()==v.fin)ReleaseCapture();}
         clearBitmaps();verifiedIcons.clear();
         for(auto f:{fTesto,fTitolo,fSotto,fSezione})if(f)f->Release();

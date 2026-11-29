@@ -477,7 +477,8 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         gRicerca.ferma();ciPump(350);
         gRicerca.conOnda=[](bool fullscreen){return !fullscreen;};
         gRicerca.fullscreen=true;gRicerca.apri();
-        if(gRicerca.ciWaveActive())return 211;
+        spotlight=FindWindowW(L"TLauncher.Native.Ricerca",nullptr);
+        if(!spotlight||gRicerca.ciWaveActive())return 211;
         SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
         if(!gRicerca.ciWaveActive())return 211;
         SendMessageW(spotlight,WM_KEYDOWN,VK_F6,0);
