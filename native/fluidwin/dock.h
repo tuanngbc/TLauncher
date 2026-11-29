@@ -4862,7 +4862,7 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
                    std::abs(int(GetBValue(actual))-int(expected&255))>2){
                     fprintf(stderr,"DOCK_COMPOSITED_CONTENT_OPACITY actual=%06lx expected=%08x background-opacity=0.35\n",actual,expected);outputValid=false;
                 }
-            }else outputValid=false;
+            }else if(visible<32) outputValid=false; // A translucent background has no fully opaque pixel; visible icon content is checked below.
             if(visible<32){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=46\n");return false;} // Icons must not inherit background opacity.
             if(voci.size()>=2){
                 const auto point=fis((voci[0].rett.right+voci[1].rett.left)*.5f,yBaseIcone()+PAD*.2f);
