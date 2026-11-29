@@ -78,7 +78,9 @@ inline auto Motore::fermaIcone() -> void {
 
 inline auto Motore::sorgenteIcona(const Voce& v) -> std::wstring {
     if (v.avvio == AVVIO_PILA) return cartellaDownload();   // l'icona della cartella Download
-    for(const auto& command:{v.avvio,v.exe,v.pacchetto})if(!command.empty()){auto custom=appcatalog::get(command).icon;if(!custom.empty())return custom;}
+    if(!v.avvio.empty()){auto custom=appcatalog::get(v.avvio).icon;if(!custom.empty())return custom;}
+    if(!v.shortcutImage.empty())return v.shortcutImage;
+    for(const auto& command:{v.exe,v.pacchetto})if(!command.empty()){auto custom=appcatalog::get(command).icon;if(!custom.empty())return custom;}
     if (!v.pacchetto.empty()) return v.pacchetto;             // app di pacchetto fissata (vedi Voce::pacchetto)
     if (!v.ripiego.empty()) return v.ripiego;                 // Squirrel, versione cancellata (vedi Voce::ripiego)
     if (v.iconaRotta && !v.exe.empty() && GetFileAttributesW(v.exe.c_str()) != INVALID_FILE_ATTRIBUTES) return v.exe;   // (vedi Voce::iconaRotta)
@@ -840,7 +842,7 @@ inline auto Motore::renderLauncher() -> bool {
     dc->SetTarget(bersaglioL);
     dc->BeginDraw();
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-    disegnaFondo({0.5f, 0.5f, LW - 0.5f, LH - 0.5f}, scuro);
+    disegnaFondo({0.5f, 0.5f, LW - 0.5f, LH - 0.5f}, scuro, 1, nullptr, -1, true);
 
     // pulsante di accensione (sospendi, riavvia, arresta, blocca, disconnetti) a destra della ricerca
     {

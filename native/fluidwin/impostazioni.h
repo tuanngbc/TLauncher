@@ -117,6 +117,7 @@ inline desktopclock::Settings readClock(size_t index) {
     c.color=number(L"Color",RGB(185,231,245))&0xffffff;
     c.x=static_cast<int>(number(L"X",DWORD(-1)));
     c.y=static_cast<int>(number(L"Y",DWORD(-1)));
+    for(size_t i=0;i<c.lineOffsets.size();++i)c.lineOffsets[i]=std::clamp(int(number((L"LineOffset"+std::to_wstring(i)).c_str(),0)),-160,160);
     c.font=leggiTesto(clockKey(index,L"Font").c_str());
     c.display=leggiTesto(clockKey(index,L"Display").c_str());
     return c;
@@ -127,6 +128,7 @@ inline void saveClock(size_t index,const desktopclock::Settings& c) {
     number(L"Date",c.date);number(L"Seconds",c.seconds);number(L"Style",c.style);number(L"Language",c.language);
     number(L"Scale",c.scale);number(L"Opacity",c.opacity);number(L"Color",c.color);
     number(L"X",DWORD(c.x));number(L"Y",DWORD(c.y));
+    for(size_t i=0;i<c.lineOffsets.size();++i)number((L"LineOffset"+std::to_wstring(i)).c_str(),DWORD(c.lineOffsets[i]));
     scriviTesto(clockKey(index,L"Font").c_str(),c.font);
     scriviTesto(clockKey(index,L"Display").c_str(),c.display);
 }
@@ -1037,6 +1039,20 @@ private:
             if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
             salva();if(cambiato)cambiato();disegna();return;
         }
+        if(id>=6440&&id<6472){
+            const int index=(id-6440)/16,action=(id-6440)%16;
+            auto& clock=valori().clocks[index];
+            if(action<12){
+                auto& value=clock.lineOffsets[action/2];
+                value=std::clamp(value+(action%2?2:-2),-160,160);
+            }else if(action<15){
+                clock.lineOffsets[(action-12)*2]=clock.lineOffsets[(action-12)*2+1]=0;
+            }else clock.lineOffsets.fill(0);
+            saveClock(index,clock);
+            if(cambiato)cambiato();
+            disegna();
+            return;
+        }
         if(id>=6400&&id<6440) {
             const int index=(id-6400)/20,action=(id-6400)%20;
             auto& clock=valori().clocks[index];
@@ -1890,7 +1906,7 @@ private:
                     else v.testo(value,fSotto,{R-155*d,y,R-12*d,y+42*d},tenueS);
                     y+=48*d;
                 };
-                auto adjust=[&](int id,const wchar_t* name,int number) {
+                auto adjust=[&](int id,const wchar_t* name,int number,const wchar_t* unit=L"%") {
                     riquadro({L,y,R,y+42*d},false);
                     v.testo(name,fVoce,{L+16*d,y,R-150*d,y+42*d},inkS);
                     for(int part=0;part<2;++part){
@@ -1898,7 +1914,7 @@ private:
                         const D2D1_RECT_F button{x,y+4*d,x+34*d,y+38*d};
                         aggiungiZona(button,base+id+part);v.testo(part?L"+":L"−",fCentro,button,inkS);
                     }
-                    v.testo(std::to_wstring(number)+L"%",fCentro,{R-110*d,y,R-48*d,y+42*d},inkS);y+=48*d;
+                    v.testo(std::to_wstring(number)+unit,fCentro,{R-110*d,y,R-48*d,y+42*d},inkS);y+=48*d;
                 };
                 row(0,i?clockText(L"Đồng hồ 2",L"Clock 2"):clockText(L"Đồng hồ 1",L"Clock 1"),L"",&clock.enabled);
                 row(1,clockText(L"Khóa vị trí",L"Lock position"),L"",&clock.locked);
@@ -1913,6 +1929,19 @@ private:
                 row(9,clockText(L"Màu chữ",L"Text color"),L"…");
                 adjust(10,clockText(L"Kích thước",L"Scale"),clock.scale);
                 adjust(12,clockText(L"Độ trong suốt",L"Opacity"),clock.opacity);
+                const int offsetId=6440+int(i)*16-base;
+                const wchar_t* labels[]={clockText(L"Giờ X",L"Time X"),clockText(L"Giờ Y",L"Time Y"),
+                    clockText(L"Thứ X",L"Weekday X"),clockText(L"Thứ Y",L"Weekday Y"),
+                    clockText(L"Ngày X",L"Date X"),clockText(L"Ngày Y",L"Date Y")};
+                const wchar_t* resets[]={clockText(L"Đặt lại dòng giờ",L"Reset time line"),
+                    clockText(L"Đặt lại dòng thứ",L"Reset weekday line"),clockText(L"Đặt lại dòng ngày",L"Reset date line")};
+                for(int line=0;line<3;++line){
+                    if(line==1&&clock.style)continue;
+                    adjust(offsetId+line*4,labels[line*2],clock.lineOffsets[line*2],L"");
+                    adjust(offsetId+line*4+2,labels[line*2+1],clock.lineOffsets[line*2+1],L"");
+                    row(offsetId+12+line,resets[line],L"");
+                }
+                row(offsetId+15,clockText(L"Đặt lại bố cục",L"Reset layout"),L"");
                 y+=8*d;
             }
         }

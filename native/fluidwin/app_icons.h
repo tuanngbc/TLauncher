@@ -21,8 +21,9 @@ inline std::unordered_map<std::wstring,Entry> memory;
 inline constexpr size_t budget=24*1024*1024;
 inline std::unordered_map<std::wstring,std::wstring> aliases;
 inline std::unordered_map<std::wstring,ULONGLONG> failures;
+inline bool customImage(const std::wstring& source){auto ext=std::filesystem::path(source).extension().wstring();for(auto&c:ext)c=(wchar_t)towlower(c);return ext==L".png"||ext==L".jpg"||ext==L".jpeg"||ext==L".bmp"||ext==L".ico";}
 inline std::wstring requestKey(const std::wstring& source,int size){
-    std::wstring k=source;for(auto& c:k)c=(wchar_t)towlower(c);return std::wstring(normalizationVersion)+k+L"|"+std::to_wstring(size);
+    std::wstring k=source;for(auto& c:k)c=(wchar_t)towlower(c);return std::wstring(customImage(source)?L"custom-optical-v3|":normalizationVersion)+k+L"|"+std::to_wstring(size);
 }
 inline bool canRequest(const std::wstring& source,int size){
     std::lock_guard<std::mutex> lock(mutex);auto i=failures.find(requestKey(source,size));
@@ -36,7 +37,7 @@ inline std::wstring key(const std::wstring& source,int size) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if(GetFileAttributesExW(source.c_str(),GetFileExInfoStandard,&a))
         s+=L"|"+std::to_wstring(a.ftLastWriteTime.dwHighDateTime)+L":"+std::to_wstring(a.ftLastWriteTime.dwLowDateTime)+L":"+std::to_wstring(a.nFileSizeLow);
-    return std::wstring(normalizationVersion)+s+L"|"+std::to_wstring(size);
+    return std::wstring(customImage(source)?L"custom-optical-v3|":normalizationVersion)+s+L"|"+std::to_wstring(size);
 }
 inline uint64_t hash(const void* data,size_t n) {
     uint64_t h=14695981039346656037ull;auto b=(const unsigned char*)data;
@@ -59,7 +60,6 @@ inline std::shared_ptr<const Pixels> peek(const std::wstring& source,int size) {
     auto a=aliases.find(alias);if(a==aliases.end())return {};
     auto i=memory.find(a->second);if(i==memory.end())return {};i->second.used=GetTickCount64();return i->second.pixels;
 }
-inline bool customImage(const std::wstring& source){auto ext=std::filesystem::path(source).extension().wstring();for(auto&c:ext)c=(wchar_t)towlower(c);return ext==L".png"||ext==L".jpg"||ext==L".jpeg"||ext==L".bmp"||ext==L".ico";}
 inline bool decodeImage(const std::wstring& source,int size,int& w,int& h,std::vector<UINT>& pixels){
     // Decode user-selected artwork; asking Shell for ICONONLY yields the image
     // application's generic icon rather than the selected custom bitmap.
@@ -68,30 +68,36 @@ inline bool decodeImage(const std::wstring& source,int size,int& w,int& h,std::v
     if(SUCCEEDED(hr))hr=factory->CreateDecoderFromFilename(source.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder);
     if(SUCCEEDED(hr))hr=decoder->GetFrame(0,&frame);UINT width=0,height=0;if(SUCCEEDED(hr))hr=frame->GetSize(&width,&height);
     if(!width||!height||uint64_t(width)*height>64*1024*1024)hr=E_FAIL;
-    if(SUCCEEDED(hr)){const double scale=std::min(double(size)/width,double(size)/height);w=std::max(1,int(width*scale));h=std::max(1,int(height*scale));hr=factory->CreateBitmapScaler(&scaler);}
+    if(SUCCEEDED(hr)){const double limit=std::max(size,1024);const double scale=std::min({1.,limit/width,limit/height});w=std::max(1,int(width*scale));h=std::max(1,int(height*scale));hr=factory->CreateBitmapScaler(&scaler);}
     if(SUCCEEDED(hr))hr=scaler->Initialize(frame,w,h,WICBitmapInterpolationModeFant);
     if(SUCCEEDED(hr))hr=factory->CreateFormatConverter(&converter);
     if(SUCCEEDED(hr))hr=converter->Initialize(scaler,GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom);
     if(SUCCEEDED(hr)){std::vector<UINT> fitted(size_t(w)*h);hr=converter->CopyPixels(nullptr,w*4,UINT(fitted.size()*4),reinterpret_cast<BYTE*>(fitted.data()));
-        if(SUCCEEDED(hr)){pixels.assign(size_t(size)*size,0);const int left=(size-w)/2,top=(size-h)/2;for(int y=0;y<h;y++)std::copy_n(fitted.data()+size_t(y)*w,w,pixels.data()+size_t(y+top)*size+left);w=h=size;}}
+        if(SUCCEEDED(hr))pixels=std::move(fitted);}
     if(converter)converter->Release();if(scaler)scaler->Release();if(frame)frame->Release();if(decoder)decoder->Release();if(factory)factory->Release();return SUCCEEDED(hr);
 }
-inline void normalize(Pixels& image,int size){
+inline void normalize(Pixels& image,int size,bool custom=false){
     int left=image.w,top=image.h,right=0,bottom=0;
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
         if((image.bgra[size_t(y)*image.w+x]>>24)<24)continue;
         left=std::min(left,x);top=std::min(top,y);right=std::max(right,x+1);bottom=std::max(bottom,y+1);
     }
-    if(right<=left||bottom<=top)return;
+    if(right<=left||bottom<=top){if(!custom)return;left=0;top=0;right=image.w;bottom=image.h;}
     const int width=right-left,height=bottom-top;
-    const double scale=std::min(4.0,double(size)*.90/std::max(width,height));
+    const double scale=std::min(custom?double(size):4.0,double(size)*.90/std::max(width,height));
     // Bounds define the optical scale; retain every source pixel (including halo)
     // when it fits, falling back to fitting the complete bitmap when necessary.
     int allLeft=image.w,allTop=image.h,allRight=0,allBottom=0;
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x)if(image.bgra[size_t(y)*image.w+x]>>24){
         allLeft=std::min(allLeft,x);allTop=std::min(allTop,y);allRight=std::max(allRight,x+1);allBottom=std::max(allBottom,y+1);
     }
-    left=allLeft;top=allTop;right=allRight;bottom=allBottom;
+    if(custom){
+        const int halo=std::max(1,std::max(width,height)/16);
+        left=std::max(0,left-halo);top=std::max(0,top-halo);
+        right=std::min(image.w,right+halo);bottom=std::min(image.h,bottom+halo);
+    }else{
+        left=allLeft;top=allTop;right=allRight;bottom=allBottom;
+    }
     const double fit=std::min(scale,double(size)/std::max(right-left,bottom-top));
     const int w=std::max(1,int(std::lround((right-left)*fit))),h=std::max(1,int(std::lround((bottom-top)*fit)));
     std::vector<UINT> result(size_t(size)*size,0);
@@ -121,8 +127,8 @@ template<class Extract> bool load(const std::wstring& source,int size,int& w,int
     Header head;bool valid=false;
     {std::ifstream in(path(k),std::ios::binary);if(in.read((char*)&head,sizeof(head))&&head.magic==0x31494354&&head.w>0&&head.h>0&&head.w<=512&&head.h<=512){p->w=head.w;p->h=head.h;p->bgra.resize(size_t(head.w)*head.h);valid=bool(in.read((char*)p->bgra.data(),p->bgra.size()*4))&&hash(p->bgra.data(),p->bgra.size()*4)==head.checksum;}}
     if(!valid) {
-        p->bgra.clear();if(!(customImage(source)?decodeImage(source,size,p->w,p->h,p->bgra):extract(source,size,p->w,p->h,p->bgra))||p->w<=0||p->h<=0||p->w>512||p->h>512||p->bgra.size()!=size_t(p->w)*p->h){failed(source,size);return false;}
-        normalize(*p,size);
+        p->bgra.clear();if(!(customImage(source)?decodeImage(source,size,p->w,p->h,p->bgra):extract(source,size,p->w,p->h,p->bgra))||p->w<=0||p->h<=0||p->w>(customImage(source)?1024:512)||p->h>(customImage(source)?1024:512)||p->bgra.size()!=size_t(p->w)*p->h){failed(source,size);return false;}
+        normalize(*p,size,customImage(source));
         std::error_code ec;const auto dest=path(k);std::filesystem::create_directories(dest.parent_path(),ec);
         // Bound persistent storage too; stale entries are expendable cache, not user assets.
         size_t total=0;std::vector<std::filesystem::directory_entry> files;

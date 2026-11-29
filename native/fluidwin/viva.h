@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cwchar>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -49,16 +50,16 @@ inline void chiudi(IUnknown* o) {
 
 // Windows.Graphics.Capture c'e' su questo sistema (una volta sola)
 inline bool supportata() {
-    static int s = -1;
-    if (s < 0) {
-        s = 0;
+    static const int s = [] {
+        int s = 0;
         WGC::IGraphicsCaptureSessionStatics* st = nullptr;
         if (SUCCEEDED(fabbrica(L"Windows.Graphics.Capture.GraphicsCaptureSession", __uuidof(WGC::IGraphicsCaptureSessionStatics), (void**)&st))) {
             boolean si = false;
             if (SUCCEEDED(st->IsSupported(&si)) && si) s = 1;
             st->Release();
         }
-    }
+        return s;
+    }();
     return s == 1;
 }
 
@@ -67,7 +68,7 @@ public:
     ~Cattura() { ferma(); }
 
     // Avvia la cattura della finestra h con la GPU dev. false: non supportata o rifiutata (resta la foto)
-    bool avvia(ID3D11Device* dev, HWND h) {
+    bool avvia(ID3D11Device* dev, HWND h, uint64_t maxPixels=0) {
         ferma();
         if (!dev || !IsWindow(h) || !supportata()) return false;
         IDXGIDevice* dd = nullptr;
@@ -87,7 +88,8 @@ public:
         if (FAILED(hr) || !item) return fallita();
         ABI::Windows::Graphics::SizeInt32 dim{};
         if (FAILED(item->get_Size(&dim)) || dim.Width <= 0 || dim.Height <= 0) return fallita();
-        w = dim.Width; hh = dim.Height;
+        if(maxPixels&&uint64_t(dim.Width)*dim.Height>maxPixels)return fallita();
+        pixelLimit=maxPixels;w = dim.Width; hh = dim.Height;
 
         WGC::IDirect3D11CaptureFramePoolStatics2* ps = nullptr;
         if (FAILED(fabbrica(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool", __uuidof(WGC::IDirect3D11CaptureFramePoolStatics2), (void**)&ps))) return fallita();
@@ -162,7 +164,7 @@ public:
         // la finestra ha cambiato misura: il pool si rifa' della misura nuova (i prossimi fotogrammi la avranno)
         // (la misura ricordata cambia solo se il pool si e' rifatto davvero: fallito una volta, prima restava la misura
         // nuova e non ci si riprovava piu', R20261121-003154-S12)
-        if ((dim.Width != w || dim.Height != hh) && dim.Width > 0 && dim.Height > 0 && disp) {
+        if ((dim.Width != w || dim.Height != hh) && dim.Width > 0 && dim.Height > 0 && disp && (!pixelLimit||uint64_t(dim.Width)*dim.Height<=pixelLimit)) {
             if (SUCCEEDED(pool->Recreate(disp, ABI::Windows::Graphics::DirectX::DirectXPixelFormat_B8G8R8A8UIntNormalized, 2, dim))) { w = dim.Width; hh = dim.Height; }
         }
         chiudi(ultimo); ultimo->Release();
@@ -181,6 +183,7 @@ private:
     std::atomic<int> stato{0};
     HWND finestra = nullptr;
     WD3D::IDirect3DDevice* disp = nullptr;
+    uint64_t pixelLimit=0;
     WGC::IGraphicsCaptureItem* item = nullptr;
     WGC::IDirect3D11CaptureFramePool* pool = nullptr;
     WGC::IGraphicsCaptureSession* sessione = nullptr;

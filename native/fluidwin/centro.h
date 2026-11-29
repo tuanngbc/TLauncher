@@ -400,7 +400,7 @@ inline auto Motore::renderPannello() -> bool {
     dc->BeginDraw();
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
     const float hv = (float)phVis;
-    disegnaFondo({0.5f, 0.5f, PW - 0.5f, hv - 0.5f}, scuro);
+    disegnaFondo({0.5f, 0.5f, PW - 0.5f, hv - 0.5f}, scuro, 1, nullptr, -1, true);
     elementi.clear();
     dc->PushAxisAlignedClip({0, 0, PW, hv}, D2D1_ANTIALIAS_MODE_ALIASED);
     if (tVista < 0) disegnaVista(pannelloTipo, PH, scuro, ink, D2D1::Matrix3x2F::Identity());

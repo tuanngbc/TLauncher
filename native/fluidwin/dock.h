@@ -136,6 +136,7 @@ struct Voce {
     // il collegamento indica come icona un file che non c'e' piu' (Chromium e Brave usano un .ico del profilo, che
     // sparisce cambiando o togliendo il profilo): la shell dava l'icona generica di Windows. L'icona si prende dall'exe
     bool iconaRotta = false;
+    std::wstring shortcutImage;
     bool fissata = false;      // aggiunta alla barra
     ID2D1Bitmap1* icona = nullptr;
     std::wstring iconSource;
@@ -1366,7 +1367,7 @@ private:
                 set(v,&data);
             }
             SetPropW(v,L"TLauncher.Native.DockRegionBlur",(HANDLE)1);
-            scrivi("Dock material=region-aware-D2D opacity=background-only border=shared-D2D");
+            scrivi("Dock material=translucent-D2D-tint blur=disabled opacity=background-only border=shared-D2D");
             const int square=1;DwmSetWindowAttribute(v,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
         }
         else raggio::registra(v);
@@ -1650,6 +1651,7 @@ private:
                             wchar_t icEsp[MAX_PATH] = L"";
                             const DWORD k = ExpandEnvironmentStringsW(ic, icEsp, MAX_PATH);
                             v.iconaRotta = k && k <= MAX_PATH && GetFileAttributesW(icEsp) == INVALID_FILE_ATTRIBUTES;
+                            if(ii==0&&k&&k<=MAX_PATH&&!v.iconaRotta&&appicons::customImage(icEsp))v.shortcutImage=icEsp;
                         }
                         IPropertyStore* ps = nullptr;
                         if (SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&ps)))) {
@@ -1779,7 +1781,7 @@ private:
             for (size_t j = 0; j < voci.size(); j++) {
                 Voce& vecchia = voci[j];
                 if (ritrovata[j]) continue;   // anche una voce che si stava restringendo: se l'app si riapre torna a crescere
-                if (vecchia.avvio == v.avvio || (!v.exe.empty() && vecchia.exe == v.exe)) {
+                if (vecchia.avvio == v.avvio || (!v.exe.empty() && vecchia.exe == v.exe && vecchia.argomenti==v.argomenti)) {
                     if(vecchia.iconSource.empty()||vecchia.iconSource==iconSource){v.icona = vecchia.icona;vecchia.icona = nullptr;}
                     v.iconSource=iconSource;
                     v.rimbalzoT0 = v.finestre.empty() ? vecchia.rimbalzoT0 : -1;   // l'app si e' aperta: fine del rimbalzo
@@ -2284,8 +2286,9 @@ private:
         auto blend=[&](float a,float b){return a+(b-a)*collapsed;};
         fondoL=blend(fondoL,bar.left);fondoR=blend(fondoR,bar.right);
         fondoT=blend(fondoT,bar.top);fondoB=blend(fondoB,bar.bottom);
-        const float radius=std::clamp(blend(dockRadius<0?RAGGIO:dockRadius*dpi,barRadius*dpi),0.f,std::max(0.f,std::min(fondoB-fondoT,fondoR-fondoL)/2));
-        disegnaFondo({fondoL, fondoT, fondoR, fondoB}, scuro, blend(opacita,barOpacity/100.f), coloreAuto ? nullptr : &coloreFondo, radius);
+        const D2D1_RECT_F dockShape{fondoL,fondoT,fondoR,fondoB};
+        const float radius=std::clamp(blend(dockRadius<0?RAGGIO:dockRadius*dpi,barRadius*dpi),0.f,std::max(0.f,std::min(dockShape.bottom-dockShape.top,dockShape.right-dockShape.left)/2));
+        disegnaFondo(dockShape, scuro, blend(opacita,barOpacity/100.f), coloreAuto ? nullptr : &coloreFondo, radius);
         aggiornaVetro(vetro, rettVetro, fondoL, fondoT, fondoR, fondoB, int(std::lround(radius)));
         zonaDockL = fondoL; zonaDockR = fondoR;
 
@@ -2473,8 +2476,8 @@ private:
             return {(int)std::floor(f.left), (int)std::floor(f.top), (int)std::ceil(f.right), (int)std::ceil(f.bottom)};
         };
         const bool onlyBar=collapsed>=.999f;
-        const RECT rd = onlyBar ? rettFin(fondoL,fondoT,fondoR,fondoB) : rettFin(fondoL - 2, std::min(regTop - 2, (float)H), fondoR + 2, (float)H);
-        const int hitRadius=onlyBar?int(std::lround(radius)):0;
+        const RECT rd = onlyBar ? rettFin(dockShape.left-1,dockShape.top-1,dockShape.right+1,dockShape.bottom+1) : rettFin(fondoL - 2, std::min(regTop - 2, (float)H), fondoR + 2, (float)H);
+        const int hitRadius=onlyBar&&radius>0?int(std::ceil(radius))+1:0;
         const RECT rs = collapsed<.999f&&isola.right > isola.left ? rettFin(isola.left - 2, std::min(isola.top - 2, (float)H), isola.right + 2, (float)H) : RECT{};
         RECT re{};
         if (etichettaAlfa > 0.01) re = {(int)rettEtichetta.left - 2, (int)rettEtichetta.top - 2, (int)rettEtichetta.right + 2, (int)rettEtichetta.bottom + 2};
@@ -2859,10 +2862,10 @@ private:
     // velo chiaro, bordo luminoso e sottile contorno scuro: stessa forma del vetro sotto
     // fondo di vetro (velo e bordi sopra il vetro acrilico); a: opacita' (quella del dock, impostazione; 1 i pannelli)
     // tinta: colore scelto per il dock (nullptr: chiaro o scuro col tema), piu' coprente perche' si veda
-    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1) {
+    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1, bool popup = false) {
         if(radius<0)radius=RAGGIO;
         pennello->SetColor(tinta ? D2D1::ColorF(tinta->r, tinta->g, tinta->b, 0.62f * a)
-                                 : scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, 0.35f * a) : D2D1::ColorF(1, 1, 1, 0.38f * a));
+                                 : scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, (popup ? .62f : .35f) * a) : D2D1::ColorF(1, 1, 1, (popup ? .82f : .38f) * a));
         dc->FillRoundedRectangle({f, radius, radius}, pennello);
         pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.14f * a) : D2D1::ColorF(1, 1, 1, 0.75f * a));
         dc->DrawRoundedRectangle({{f.left + 0.5f, f.top + 0.5f, f.right - 0.5f, f.bottom - 0.5f}, std::max(0.0f, radius - 0.5f), std::max(0.0f, radius - 0.5f)}, pennello, 1.0f);

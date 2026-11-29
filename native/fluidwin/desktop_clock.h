@@ -19,6 +19,7 @@ struct Settings {
     COLORREF color=RGB(185,231,245);
     std::wstring font, display;
     int x=-1,y=-1;
+    std::array<int,6> lineOffsets{}; // X/Y in design units: time, weekday, date.
     bool operator==(const Settings&)const=default;
 };
 struct Monitor {
@@ -134,7 +135,7 @@ private:
     HWND hwnd=nullptr;
     int language=-1;
     bool dragging=false,secondClock=false;
-    POINT anchor{},origin{};
+    POINT anchor{},origin{},canvasShift{};
     std::unordered_set<std::wstring> loggedFaces;
 
     static LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM w,LPARAM l) {
@@ -172,8 +173,8 @@ private:
         const auto current=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
         for(const auto& monitor:monitors())if(monitor.handle==current){screen=monitor;break;}
         config.display=screen.name;
-        config.x=bounds.left-screen.area.left;
-        config.y=bounds.top-screen.area.top;
+        config.x=bounds.left-screen.area.left-canvasShift.x;
+        config.y=bounds.top-screen.area.top-canvasShift.y;
         if(moved)moved(config);
         render();
     }
@@ -220,7 +221,8 @@ private:
         struct Run {std::wstring text;HFONT font;COLORREF color;RECT rect;SCRIPT_STRING_ANALYSIS shaping=nullptr;};
         std::vector<Run> runs;
         RECT canvas{0,0,LONG(320*scale),LONG((config.date?(classic?230:135):105)*scale)};
-        const auto layout=[&](const wchar_t* value,const wchar_t* face,int size,int base,COLORREF color){
+        RECT defaultCanvas=canvas;
+        const auto layout=[&](const wchar_t* value,const wchar_t* face,int size,int base,COLORREF color,int line){
             const int px=std::max(1,int(size*scale));
             HFONT font=CreateFontW(classic?px:-px,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,face);
@@ -262,17 +264,23 @@ private:
 #endif
             SelectObject(dc,previous);
             const LONG halfWidth=(std::max(1L,extent.cx)+1)/2;
-            const LONG center=classic?120:canvas.right/2,top=LONG(base*scale);
+            const LONG center=classic?120:defaultCanvas.right/2,top=LONG(base*scale);
             RECT rect{center-halfWidth,top,center+halfWidth,top+px+8};
             const LONG padding=classic?std::max(8,px):8;
-            canvas.left=std::min(canvas.left,rect.left-padding);canvas.top=std::min(canvas.top,rect.top-padding);
-            canvas.right=std::max(canvas.right,rect.right+padding);canvas.bottom=std::max(canvas.bottom,rect.bottom+padding);
+            const auto include=[&](RECT& bounds){
+                bounds.left=std::min(bounds.left,rect.left-padding);bounds.top=std::min(bounds.top,rect.top-padding);
+                bounds.right=std::max(bounds.right,rect.right+padding);bounds.bottom=std::max(bounds.bottom,rect.bottom+padding);
+            };
+            include(defaultCanvas);
+            OffsetRect(&rect,LONG(std::lround(config.lineOffsets[line*2]*scale)),
+                LONG(std::lround(config.lineOffsets[line*2+1]*scale)));
+            include(canvas);
             runs.push_back({std::move(rendered),font,color,rect,shaping});
         };
-        layout(hour,straight,classic?100:70,0,config.color);
+        layout(hour,straight,classic?100:70,0,config.color,0);
         if(config.date){
-            layout(date,straight,classic?35:27,classic?150:86,config.color);
-            if(classic)layout(weekday,script,85,70,config.color==RGB(185,231,245)?RGB(220,247,255):config.color);
+            layout(date,straight,classic?35:27,classic?150:86,config.color,2);
+            if(classic)layout(weekday,script,85,70,config.color==RGB(185,231,245)?RGB(220,247,255):config.color,1);
         }
         const int width=std::max(1,std::min(int(screen.area.right-screen.area.left),int(canvas.right-canvas.left)));
         const int height=std::max(1,std::min(int(screen.area.bottom-screen.area.top),int(canvas.bottom-canvas.top)));
@@ -312,8 +320,10 @@ private:
         ciPixels.assign(pixels,pixels+size_t(width)*height);ciSize={width,height};
 #endif
         const auto& area=screen.area;
-        POINT pos{area.left+(config.x==-1?(area.right-area.left-width)/2:config.x),
-                  area.top+(config.y==-1?int((secondClock&&screen.primary?300:70)*scale):config.y)};
+        const LONG defaultWidth=std::min(area.right-area.left,defaultCanvas.right-defaultCanvas.left);
+        canvasShift={canvas.left-defaultCanvas.left,canvas.top-defaultCanvas.top};
+        POINT pos{area.left+(config.x==-1?(area.right-area.left-defaultWidth)/2:config.x)+canvasShift.x,
+                  area.top+(config.y==-1?int((secondClock&&screen.primary?300:70)*scale):config.y)+canvasShift.y};
         pos.x=std::clamp(pos.x,area.left,area.right-width);
         pos.y=std::clamp(pos.y,area.top,area.bottom-height);
         SIZE size{width,height};POINT source{};

@@ -135,6 +135,13 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         if(std::wstring(appicons::normalizationVersion)!=L"optical-v2|")return 189;
         clockreference::save({{48,48},fixture.bgra},evidence/L"icon-optical-wide.bmp");
         report<<"ICON_OPTICAL_V2_TRANSPARENT_PADDING_ASPECT_AND_VERSION=PASS\n";
+        appicons::Pixels padded{256,256,std::vector<UINT>(256*256)};
+        padded.bgra[0]=0x08080808;
+        for(int y=122;y<134;++y)for(int x=122;x<134;++x)padded.bgra[y*256+x]=0xff3695e4;
+        appicons::normalize(padded,48,true);
+        if(padded.w!=48||padded.h!=48||padded.bgra.front()||padded.bgra[24*48+24]!=0xff3695e4||
+           padded.bgra[24*48+7]!=0xff3695e4||padded.bgra[24*48+40]!=0xff3695e4)return 189;
+        clockreference::save({{48,48},padded.bgra},evidence/L"icon-custom-small-artwork.bmp");
     }
     {
         desktopclock::Clock clock;desktopclock::Settings appearance;appearance.enabled=true;
@@ -155,6 +162,16 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
             if(lang==testi::INGLESE&&(reference.size.cx!=clock.ciSize.cx||reference.size.cy!=clock.ciSize.cy||reference.pixels!=clock.ciPixels))return 196;
             report<<"CLOCK_SHAPED_OUTPUT_CAPTURED SCALE="<<scale<<" LANGUAGE="<<lang<<" GLYPH_LINKED_RUNS="<<clock.ciFallbacks<<"\n";
         }
+        appearance.language=2;appearance.scale=100;testi::lingua()=testi::INGLESE;
+        clock.configure(appearance,false,true);
+        const auto acceptedPixels=clock.ciPixels;
+        appearance.lineOffsets={0,0,-75,25,65,-12};
+        clock.configure(appearance,false,true);
+        if(clock.ciPixels==acceptedPixels||clock.ciPixels.empty())return 196;
+        clockreference::save({clock.ciSize,clock.ciPixels},evidence/L"clock-classic-line-offsets.bmp");
+        appearance.lineOffsets.fill(0);
+        clock.configure(appearance,false,true);
+        if(clock.ciPixels!=acceptedPixels)return 196;
         appearance.language=1;appearance.scale=100;
         for(SYSTEMTIME sample:{SYSTEMTIME{2026,11,0,29,12,34,0,0},SYSTEMTIME{2026,11,1,30,12,34,0,0},SYSTEMTIME{2026,12,6,5,12,34,0,0}}){
             clock.frozen=sample;clock.configure(appearance,false,true);
