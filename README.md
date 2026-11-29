@@ -1,11 +1,15 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo-dark.png">
-    <img src="assets/branding/logo-light.png" alt="TLauncher" width="460">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/tdesk-v1.0.3/logo-dark.png">
+    <img src="assets/branding/tdesk-v1.0.3/logo-light.png" alt="TDesk" width="460">
   </picture>
 </p>
 
 <p align="center"><strong>Your Windows. Your Workspace.</strong></p>
+
+[Xem demo nhận diện TDesk](docs/demo/index.html)
+
+TDesk là tên mới của dự án TLauncher kể từ v1.0.3. Các bản trước vẫn mang tên TLauncher.
 
 <p align="center">
   <a href="https://github.com/tuanngbc/TLauncher/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/tuanngbc/TLauncher?label=release"></a>

@@ -3576,7 +3576,7 @@ static void impostaPausa(bool p) {
         gFoto.clear();
     }
     aggiornaTransizioni();
-    wcscpy(gIcona.szTip, p ? testi::t(L"TLauncher (in pausa)", L"TLauncher (paused)") : L"TLauncher");
+    wcscpy(gIcona.szTip, p ? testi::t(L"TDesk (in pausa)", L"TDesk (paused)") : L"TDesk");
     Shell_NotifyIconW(NIM_MODIFY, &gIcona);
 }
 
@@ -4235,7 +4235,7 @@ static void applicaImpostazioni() {
     if (v.lingua != linguaPrima) {
         if (linguaPrima >= 0 && gDockOk) gDock.linguaCambiata();
         linguaPrima = v.lingua;
-        wcscpy(gIcona.szTip, gPausa ? testi::t(L"TLauncher (in pausa)", L"TLauncher (paused)") : L"TLauncher");
+        wcscpy(gIcona.szTip, gPausa ? testi::t(L"TDesk (in pausa)", L"TDesk (paused)") : L"TDesk");
         if (gIcona.hWnd) Shell_NotifyIconW(NIM_MODIFY, &gIcona);
     }
     logf("impostazioni: gelatina=%d genio=%d volume=%d angolo=%d wintab=%d wins=%d banner=%d lingua=%d",
@@ -4756,6 +4756,7 @@ static void unFotogramma() {
 // ---------------------------------------------------------------------------------------------
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    const auto startupEntry=GetTickCount64();
     // Validate the isolated owner profile before recovery, COM, hooks or GPU.
     if (!tlauncher::validateTrial()) return 2;
     if (wcsstr(GetCommandLineW(), L"--quit")) {
@@ -4831,6 +4832,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     riprendiPrimoPiano();
     avviaGuardiano();
     SetUnhandledExceptionFilter(suCrash);
+    logf("STARTUP singleton_ready_guardian_dispatch_ms=%llu",GetTickCount64()-startupEntry);
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
     WNDCLASSW wc{}; wc.lpfnWndProc = procSenzaChiusura; wc.hInstance = inst; wc.lpszClassName = L"TLauncher.Native.Overlay";
@@ -4853,6 +4855,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     cursori::pulisciAvanzi();   // installazioni di cursori interrotte: recupero (prima di leggere quale pacchetto e' scelto)
     impostazioni::carica();   // prima di tutto: la lingua dei testi (dock compreso)
     gRtlAvvio = testi::rtl();
+    logf("STARTUP profile_loaded_ms=%llu",GetTickCount64()-startupEntry);
     // testi senza traduzione nella lingua scelta: una riga per testo (solo con --log)
     if (gLog) testi::registro() = [](const wchar_t* en) { logf("testo senza traduzione: %ls", en); };
     gDock.configureDisplay(impostazioni::valori().dockDisplayMode,impostazioni::valori().dockDisplayName);
@@ -4862,12 +4865,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (!gDockOk) { gDock.chiudi(); ripristinaBarra(); }
     else { mostraBarreWindows(false); gDock.controllaFinestre(); }
     logf("dock disponibile: %d", (int)gDockOk);
+    logf("STARTUP dock_initialized_ms=%llu available=%d",GetTickCount64()-startupEntry,int(gDockOk));
 
     WNDCLASSW wm{}; wm.lpfnWndProc = procMessaggi; wm.hInstance = inst; wm.lpszClassName = L"TLauncher.Native.Messaggi";
     RegisterClassW(&wm);
     gMessaggi = CreateWindowExW(0, wm.lpszClassName, L"TLauncher", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     gWallpaper = std::make_unique<wallpaper::Controller>();
-    gWallpaperInput = gWallpaper->enabled(); wallpaperSubscriptions(gWallpaper->enabled()); wallpaperTick();
+    gWallpaperInput = gWallpaper->enabled(); wallpaperSubscriptions(gWallpaper->enabled());
+    // The existing wallpaper timer starts rendering after essential UI and hooks are configured.
     gImpostazioni.wallpaperPage.read = [] { return gWallpaper->settings(); };
     gImpostazioni.wallpaperPage.changed = [](wallpaper::Config config) {
         gWallpaperInput = config.enabled; wallpaperSubscriptions(config.enabled);
@@ -4894,7 +4899,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gIcona.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; gIcona.uCallbackMessage = WM_TRAY;
     gIcona.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     if (!gIcona.hIcon) gIcona.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy(gIcona.szTip, L"TLauncher");
+    wcscpy(gIcona.szTip, L"TDesk");
     Shell_NotifyIconW(NIM_ADD, &gIcona);
 
     gGenio.scoperta = scopertaSulloSchermo;
@@ -4974,6 +4979,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     affianca::registro() = [](const char* s) { logf("%s", s); };   // (prima di applicaImpostazioni, che spegne lo Snap)
     gAffRiquadro.scelto = [](HWND h, const RECT& z, HMONITOR) { logf("affianca %p: casella dal riquadro dei layout", h); affiancaInRett(h, false, z, "riquadro dei layout"); };
     applicaImpostazioni();
+    logf("STARTUP stage_and_hotkeys_configured_ms=%llu",GetTickCount64()-startupEntry);
     if(gLog){const auto& s=impostazioni::valori();const auto c=gWallpaper->settings();
         logf("PROFILE_RESTORED language=%d dock_visibility=%d notch=%d stage_enabled=%d stage_height=%d peek_delay=%d spotlight_mode=%d spotlight_mods=%u spotlight_key=%u stage_mods=%u stage_key=%u stage_shortcut=%d",testi::attuale(),s.dockVisibility,int(s.notchEnabled),int(s.stage.enabled),s.stage.height,s.stage.peekDelay,s.spotlightMode,s.spotlightShortcut.mods,s.spotlightShortcut.key,s.stageShortcut.mods,s.stageShortcut.key,int(s.stageShortcutEnabled));
         logf("WALLPAPER_RESTORED enabled=%d scene=%s fps=%d layout=%d resolution=%.2f pause_covered=%d weather=%d clock=%d hour=%.2f wind=%.2f assignments=%zu depth=%.2f",int(c.enabled),wallpaper::catalog()[c.scene].id,c.fps,int(c.layout),c.resolution,int(c.pauseCovered),int(c.weather),int(c.clockLighting),c.manualHour,c.wind,c.displays.size(),wallpaper::parameter(c,c.scene,"depth"));

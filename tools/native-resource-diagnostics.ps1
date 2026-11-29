@@ -3,9 +3,10 @@
 param([string]$Scenario = '', [ValidateRange(10,1800)][int]$Seconds = 60)
 $ErrorActionPreference = 'Stop'
 $candidateDir = $PSScriptRoot
-$exe = Join-Path $candidateDir 'TLauncher.exe'
+$exe = Join-Path $candidateDir 'TDesk.exe'
+if(!(Test-Path -LiteralPath $exe -PathType Leaf)){$exe=Join-Path $candidateDir 'TLauncher.exe'}
 if (!(Test-Path -LiteralPath $exe)) { throw 'Run from the verified candidate directory.' }
-$roots = @(Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe'" |
+$roots = @(Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe' OR Name='TDesk.exe'" |
     Where-Object {
         $_.ExecutablePath -and $_.ExecutablePath -ieq $exe -and $_.CommandLine -and
         $_.CommandLine -notmatch '(?:^|\s)--(?:guardiano|lancia-guardiano|quit)(?:\s|$)'

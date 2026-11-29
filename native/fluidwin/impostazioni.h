@@ -748,7 +748,7 @@ private:
         s.track={x-12*d,top,x,top+height};s.thumb={x-8*d,y,x-3*d,y+size};
         v.pen->SetColor(v.inchiostro(.30f));v.rt->FillRoundedRectangle({s.thumb,2*d,2*d},v.pen);
     }
-    enum { S_GENERALE, S_DOCK, S_ANIMAZIONI, S_NOTCH, S_TASTIERA, S_CURSORE, S_WALLPAPER, S_STAGE, S_SPOTLIGHT, S_CLOCKS, S_START, SEZIONI };
+    enum { S_GENERALE, S_DOCK, S_ANIMAZIONI, S_NOTCH, S_TASTIERA, S_CURSORE, S_WALLPAPER, S_STAGE, S_SPOTLIGHT, S_CLOCKS, S_START, S_ABOUT, SEZIONI };
     // nome e spiegazione in italiano e in inglese, sezione
     struct Voce { const wchar_t *nome, *name, *spiega, *explain; bool Valori::*campo; int sezione; };
     const std::vector<Voce> voci = {
@@ -1431,6 +1431,7 @@ private:
             case S_STAGE: return L"Stage Manager";
             case S_SPOTLIGHT: return L"Spotlight";
             case S_START: return L"Start Menu";
+            case S_ABOUT: return testi::attuale()==testi::CINESE?L"关于 TDesk":clockText(L"Giới thiệu TDesk",L"About TDesk");
             case S_CLOCKS: return clockText(L"Đồng hồ desktop",L"Desktop clocks");
         }
         return L"";
@@ -1533,7 +1534,19 @@ private:
         // ---- barra laterale ----
         v.pen->SetColor(v.scuro ? D2D1::ColorF(0, 0, 0, 0.18f) : D2D1::ColorF(0, 0, 0, 0.035f));
         v.rt->FillRectangle({0, 0, B, H}, v.pen);
-        v.testo(L"TLauncher", fMarchio, {24 * d, 22 * d, B - 12 * d, 44 * d}, ink);
+        // Compact rendering of the same TDesk mark in the Settings header.
+        const float u=d/4.8f, markX=18*d, markY=20*d;
+        auto markRect=[&](float x,float y,float w,float h){return D2D1::RectF(markX+x*u,markY+y*u,markX+(x+w)*u,markY+(y+h)*u);};
+        v.pen->SetColor(D2D1::ColorF(0x101D30));v.rt->FillRoundedRectangle({markRect(3,3,114,114),27*u,27*u},v.pen);
+        v.pen->SetColor(D2D1::ColorF(0x1C344C));v.rt->FillRoundedRectangle({markRect(23,26,74,68),12*u,12*u},v.pen);
+        v.pen->SetColor(D2D1::ColorF(0x96F3EC));v.rt->DrawRoundedRectangle({markRect(23,26,74,68),12*u,12*u},v.pen,4*u);
+        v.rt->FillRoundedRectangle({markRect(30,35,60,8),4*u,4*u},v.pen);
+        v.rt->FillRoundedRectangle({markRect(56,39,8,34),4*u,4*u},v.pen);
+        for(int i=0;i<5;++i){
+            v.pen->SetColor(D2D1::ColorF(i==2?0x96F3EC:0x71B9E9));
+            v.rt->FillRoundedRectangle({markRect(float(36+i*10),79,8,7),2*u,2*u},v.pen);
+        }
+        v.testo(L"TDesk", fMarchio, {49 * d, 22 * d, B - 12 * d, 44 * d}, ink);
         const std::wstring ver = versione();
         v.testo(ver.empty() ? std::wstring(testi::t(L"Impostazioni", L"Settings")) : testi::t(L"Impostazioni · ", L"Settings · ") + ver,
                 fSotto, {24 * d, 44 * d, B - 12 * d, 62 * d}, tenue);
@@ -1616,6 +1629,12 @@ private:
                 levetta(R-58*d,y+22*d,valori().motionPolicy==i?1.f:0.f,float(e));
                 y+=50*d;
             }
+        }
+        if(sezione==S_ABOUT){
+            riga(L"TDesk 1.0.3",L"Your Windows. Your Workspace.");
+            riga(clockText(L"Phát triển và bảo trì",L"Development and maintenance"),L"tuanngbc · github.com/tuanngbc/TLauncher");
+            riga(clockText(L"Dự án nền tảng và đóng góp",L"Upstream and community contributions"),L"FluidWin · Clooudy | Deskland · BLEZZ0102 | Deskland-VN · nhhoang188");
+            riga(clockText(L"Giấy phép",L"Licenses"),L"TDesk: GPL-3.0 · FluidWin: MIT · LICENSE, NOTICE, THIRD_PARTY_NOTICES.md");
         }
         for (size_t i = 0; i < voci.size(); i++) {
             if (voci[i].sezione != sezione) continue;
@@ -1764,9 +1783,6 @@ private:
                 std::string sha;std::getline(build,sha);if(!sha.empty()&&sha.back()=='\r')sha.pop_back();
                 return std::wstring(sha.begin(),sha.end());
              }();if(!commit.empty())riga(L"Commit",commit);}
-            riga(L"TLauncher" + (ver.empty() ? std::wstring() : L" " + ver), L"Your Windows. Your Workspace.");
-            riga(L"FluidWin 1.3.1 · Copyright (c) 2026 Clooudy", L"MIT · github.com/clooudfn/FluidWin · native desktop foundation");
-            riga(L"TLauncher · GPL-3.0", L"tuanngbc/TLauncher · BLEZZ0102/Deskland · nhhoang188/Deskland-VN");
             // diagnostica: versione, Windows, schermi, scheda video, impostazioni (niente dati personali), per chi
             // segnala un problema; il pulsante "Copia" a destra
             {

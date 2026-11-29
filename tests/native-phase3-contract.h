@@ -71,6 +71,20 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
         SetForegroundWindow(source);
         gDock.controllaFinestre(true);
         if(!await([&]{return gDock.ciCollapse()>.999&&!gDock.serveFotogramma();}))return 152;
+        if(edge==0){
+            struct RestoreMenu {int open=menu::aperti;HMONITOR monitor=menu::monitorMenu;
+                ~RestoreMenu(){menu::aperti=open;menu::monitorMenu=monitor;}} restoreMenu;
+            const auto local=MonitorFromWindow(source,MONITOR_DEFAULTTONEAREST);
+            const auto elsewhere=reinterpret_cast<HMONITOR>(reinterpret_cast<UINT_PTR>(local)^1);
+            for(int event=0;event<8;++event){
+                menu::aperti=event%2?1:2;
+                menu::monitorMenu=elsewhere;
+                gDock.controllaFinestre();
+                pump(64);
+                if(gDock.ciCollapse()<.999)return 214;
+            }
+            report<<"DOCK_UNRELATED_MONITOR_POPUP_SEQUENCE_STAYS_COLLAPSED=PASS\n";
+        }
         RECT bar=gDock.ciCollapsedBounds(),overlap{};if(!IntersectRect(&overlap,&bar,&monitor.rcMonitor)||!EqualRect(&bar,&overlap))return 153;
         if(edge<2?bar.right-bar.left<=bar.bottom-bar.top:bar.bottom-bar.top<=bar.right-bar.left)return 154;
         const POINT hover{(bar.left+bar.right)/2,(bar.top+bar.bottom)/2};SetCursorPos(hover.x,hover.y);

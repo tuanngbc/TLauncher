@@ -42,7 +42,7 @@ function Get-SessionProcesses {
     for ($attempt=1; $attempt -le 5; $attempt++) {
         $verified=@()
         $retry=$null
-        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe'" | Where-Object SessionId -eq $session)) {
+        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe' OR Name='TDesk.exe'" | Where-Object SessionId -eq $session)) {
             try {
                 $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
                 if ($null -eq $owner) { $retry="PID $($p.ProcessId): owner unavailable"; break }

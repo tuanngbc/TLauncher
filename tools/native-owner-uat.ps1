@@ -28,7 +28,8 @@ try {
     Assert-NoReparse $manifestPath
     $verified=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
     $production=$verified.productionExe
-    $candidate=Join-Path $PSScriptRoot 'TLauncher.exe'
+    $candidate=Join-Path $PSScriptRoot 'TDesk.exe'
+    if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){$candidate=Join-Path $PSScriptRoot 'TLauncher.exe'}
     $profile=$verified.profile
     $persistent=($verified.PSObject.Properties.Name -contains 'profilePolicy') -and $verified.profilePolicy -ceq 'persistent-native-1.0.3'
     foreach($path in @($candidate,$production,$profile,$statePath)){Assert-NoReparse $path}

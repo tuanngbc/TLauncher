@@ -37,6 +37,10 @@ inline void (*passoAnimazioni)() = nullptr;
 // aperto (il gancio del mouse lo trattiene, quindi il menu non lo vede come clic fuori) passa dal ciclo del menu:
 // invece di aprire un secondo menu sopra il primo, FluidWin chiude quelli aperti e poi apre il nuovo (come Windows)
 inline int aperti = 0;
+inline HMONITOR monitorMenu = nullptr;
+inline bool apertoSu(HMONITOR monitor) {
+    return aperti>0 && monitor && monitor==monitorMenu;
+}
 inline bool chiudiTutti = false;
 inline void chiudi() { if (aperti > 0) chiudiTutti = true; }
 inline bool animazioni() { return animazioniInCorso && passoAnimazioni && animazioniInCorso(); }
@@ -657,7 +661,14 @@ private:
         versoAltoM = versoAlto;
         crea(pt, versoAlto);
         if (!fin || !rt) return 0;   // (grafica non disponibile: niente menu, come se fosse stato annullato)
-        struct Conta { Conta() { aperti++; } ~Conta() { if (--aperti == 0) chiudiTutti = false; } } conta;
+        struct Conta {
+            HMONITOR previous=monitorMenu;
+            explicit Conta(HWND h) {
+                if(!aperti)monitorMenu=MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST);
+                ++aperti;
+            }
+            ~Conta() { monitorMenu=previous;if(--aperti==0)chiudiTutti=false; }
+        } conta(fin);
         ShowWindow(fin, SW_SHOWNOACTIVATE);
         disegna();
         SetCapture(fin);

@@ -913,7 +913,7 @@ public:
             ViewBinding binding(*const_cast<Motore*>(this),view.get());return fasciaSu(m);
         }
         if (!attivo || nascostoSchermoIntero || MonitorFromRect(&schermo, MONITOR_DEFAULTTONEAREST) != m) return RECT{};
-        const bool restaGiu = vuoleNascondersi && !rivelato && nessunaScheda() && !dockSu && !lAperto;
+        const bool restaGiu = vuoleNascondersi && !rivelato && !panelOnView() && !keepSettingsDock() && !launcherOnView();
         if (restaGiu) return RECT{};
         return aSchermo({0, std::floor(yBaseRiposo() - S - PAD - 2 * dpi), (float)W, (float)H});
     }
@@ -2080,6 +2080,14 @@ private:
         chiudiTutte();
     }
 
+    bool launcherOnView() const { return lAperto && launcherView==activePresentation; }
+    bool panelOnView() const {
+        return (pannelloTipo!=P_NESSUNO && pannello &&
+            MonitorFromWindow(pannello,MONITOR_DEFAULTTONULL)==monitor) ||
+            (altra.pannelloTipo!=P_NESSUNO && altra.pannello &&
+            MonitorFromWindow(altra.pannello,MONITOR_DEFAULTTONULL)==monitor);
+    }
+    bool keepSettingsDock() const { return dockSu && settingsDockMonitor==monitor; }
     void controllaBordo() {
         if(!activePresentation)controllaClicFuori();
         if(displayMode==4&&!activePresentation)updateExtraDocks();
@@ -2127,13 +2135,13 @@ private:
             // (pannello, impostazioni o anteprime delle finestre aperti: il dock resta su; le anteprime senza il dock
             // sotto restavano sospese a mezz'aria)
             // (anche durante il riordino delle icone: il mouse puo' salire, il dock non deve scendere, R20261120-013029-S2)
-            if (vicino || menu::aperti || lAperto || !nessunaScheda() || dockSu || currentPreview().aperta() || trascinando) fuoriDal = -1;
+            if (vicino || menu::apertoSu(monitor) || launcherOnView() || panelOnView() || keepSettingsDock() || currentPreview().aperta() || trascinando) fuoriDal = -1;
             else if (fuoriDal < 0) fuoriDal = adesso();
             else if (adesso() - fuoriDal > (visibilityMode==2?barCloseDelay/1000.:.35)) { rivelato = false; fuoriDal = -1; dirty = true; }
         }
         if (rivelatoI) {
             const bool vicino = (WindowFromPoint(pt) == icone && !mouseSulDock) || (PtInRect(&schermo,pt) && alto && zonaIsola);
-            if (vicino || !nessunaScheda() || dockSu) fuoriDalI = -1;
+            if (vicino || panelOnView() || keepSettingsDock()) fuoriDalI = -1;
             else if (fuoriDalI < 0) fuoriDalI = adesso();
             else if (adesso() - fuoriDalI > 0.35) { rivelatoI = false; fuoriDalI = -1; dirty = true; }
         }
@@ -2262,10 +2270,10 @@ private:
             movimento = true;
         }
         // con un pannello del centro di controllo aperto (anche dal notch) il dock resta su; scende quando si chiude
-        const bool giu = spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu && !currentPreview().aperta() && !trascinando && !menu::aperti);
+        const bool giu = spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !launcherOnView() && !panelOnView() && !keepSettingsDock() && !currentPreview().aperta() && !trascinando && !menu::apertoSu(monitor));
         if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
         else movimento |= molla(yNascosto, velNascosto, 0, 340, 0.42);
-        const bool giuI = spostamento || (vuoleNascondersiI && !rivelatoI && nessunaScheda() && !dockSu);
+        const bool giuI = spostamento || (vuoleNascondersiI && !rivelatoI && !panelOnView() && !keepSettingsDock());
         if (giuI) movimento |= molla(yNascostoI, velNascostoI, fuori, 260, 0.9);
         else movimento |= molla(yNascostoI, velNascostoI, 0, 340, 0.42);
         if (vuoleNascondersi && t <= rivelaFino) movimento = true;   // allo scadere della comparsa temporanea deve riscendere
@@ -3863,7 +3871,14 @@ public:
     void riapriControllo();
     // impostazioni aperte dal centro di controllo: il dock resta su come col pannello aperto (scende quando si chiudono)
     bool dockSu = false;
-    void tieniSu(bool b) { if (dockSu != b) { dockSu = b; dirty = true; } }
+    HMONITOR settingsDockMonitor=nullptr;
+    void tieniSu(bool b) {
+        if(dockSu==b)return;
+        dockSu=b;
+        settingsDockMonitor=b?(pannello?MonitorFromWindow(pannello,MONITOR_DEFAULTTONEAREST):monitor):nullptr;
+        dirty=true;
+        for(auto& view:extraDocks){view->dirty=true;view->wake();}
+    }
     // un genio verso il dock (o fuori dal dock) e' in corso: su ancora per 0,25 s (lo si chiama a ogni fotogramma del
     // genio, quindi scende 0,25 s dopo che la finestra e' entrata)
     void tieniPerGenio() {

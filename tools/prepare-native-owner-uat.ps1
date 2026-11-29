@@ -16,7 +16,7 @@ if($FullFeature -and !$StageSpotlight){throw 'FULL FEATURE TEST requires the per
 if($StageOnly -and !$FullFeature){throw 'Stage-only is supported for FULL FEATURE TEST.'}
 function Assert-FullFeatureVacant {
  if(!$FullFeature){return}
- $processes=Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe' OR Name='TLauncherCapture.exe'"
+ $processes=Get-CimInstance Win32_Process -Filter "Name='TLauncher.exe' OR Name='TDesk.exe' OR Name='TLauncherCapture.exe'"
  foreach($p in $processes){
   if(!$p.ExecutablePath -or $p.ExecutablePath -ine $ProductionExe){
    throw 'A TEST process is still running or cannot be identified. Exit TEST normally before updating the shortcut.'
@@ -103,7 +103,8 @@ try{
   $fileManifest += [pscustomobject]@{path=$member.relative;sha256=$fileHash}
  }
 }finally{$package.Dispose()}
-$exe=Join-Path $candidate 'TLauncher.exe'
+$exe=Join-Path $candidate 'TDesk.exe'
+if(!(Test-Path -LiteralPath $exe -PathType Leaf)){$exe=Join-Path $candidate 'TLauncher.exe'}
 if((Get-Content (Join-Path $candidate 'BUILD-COMMIT.txt') -Raw).Trim() -cne  $Commit -or 
  (Get-Content (Join-Path $candidate 'VERSION.txt') -Raw).Trim() -cne  '1.0.3' -or 
  (Get-Content (Join-Path $candidate 'UPSTREAM-COMMIT.txt') -Raw).Trim() -cne  '2f773a8733b84c7dbee88fff6628d14e9ac802b9' -or 

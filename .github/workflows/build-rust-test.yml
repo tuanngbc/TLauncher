@@ -169,7 +169,8 @@ jobs:
           $name='TLauncher-Native-1.0.3-${{ github.sha }}-win-x64'
           $dir=Join-Path 'dist' $name
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
-          Copy-Item native-build/TLauncher.exe $dir
+          Copy-Item native-build/TLauncher.exe (Join-Path $dir TDesk.exe)
+          Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir branding) -Recurse
           if ('${{ github.ref }}' -eq 'refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3') {
             Copy-Item native-build/TLauncherCapture.exe $dir
           }
@@ -198,7 +199,8 @@ jobs:
           '1.0.3' | Set-Content (Join-Path $dir 'VERSION.txt') -Encoding ascii
           '${{ github.sha }}' | Set-Content (Join-Path $dir 'BUILD-COMMIT.txt') -Encoding ascii
           '2f773a8733b84c7dbee88fff6628d14e9ac802b9' | Set-Content (Join-Path $dir 'UPSTREAM-COMMIT.txt') -Encoding ascii
-          if ((Get-Item (Join-Path $dir 'TLauncher.exe')).VersionInfo.ProductVersion -cne '1.0.3') {throw 'Wrong PE version'}
+          $pe=(Get-Item (Join-Path $dir 'TDesk.exe')).VersionInfo
+          if ($pe.ProductVersion -cne '1.0.3' -or $pe.ProductName -cne 'TDesk' -or $pe.OriginalFilename -cne 'TDesk.exe') {throw 'Wrong TDesk PE identity'}
           Compress-Archive -LiteralPath $dir -DestinationPath "dist/$name.zip"
           $hash=(Get-FileHash "dist/$name.zip").Hash.ToLowerInvariant()
           "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii

@@ -16,12 +16,12 @@ BEGIN
         BLOCK "041004B0"
         BEGIN
             VALUE "CompanyName",      "TLauncher contributors"
-            VALUE "FileDescription",  "TLauncher"
+            VALUE "FileDescription",  "TDesk"
             VALUE "FileVersion",      "1.0.3"
             VALUE "InternalName",     "TLauncher"
             VALUE "LegalCopyright",   "TLauncher GPL-3.0; FluidWin Copyright (c) 2026 Clooudy - MIT"
-            VALUE "OriginalFilename", "TLauncher.exe"
-            VALUE "ProductName",      "TLauncher"
+            VALUE "OriginalFilename", "TDesk.exe"
+            VALUE "ProductName",      "TDesk"
             VALUE "ProductVersion",   "1.0.3"
         END
     END
