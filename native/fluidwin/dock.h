@@ -1178,6 +1178,9 @@ private:
                         b.data(), (DWORD)(b.size() * sizeof(wchar_t)));
     }
     bool dirty = true, inMovimento = false, appDaAggiornare = true, nascostoSchermoIntero = false, vetroDaRiposizionare = false;
+#ifdef TLAUNCHER_NATIVE_CI
+    bool ciLinearDiagnostic = false;
+#endif
     bool appSchermoIntero = false;   // app (non gioco) a schermo intero: dock giu', risale dal bordo (schermoIntero)
     double ultimoAggiornamento = -10, ultimoT = 0, dtFotogramma = 1.0 / 180;
     bool mouseDentro = false, mouseSulDock = false; float mouseX = 0, mouseY = 0;
@@ -1492,6 +1495,11 @@ private:
         int w = 0, h = 0; std::vector<UINT> px;
         if (!appicons::load(percorso,lato,w,h,px,pixelIcona)) return nullptr;
         ID2D1Bitmap1* out = nullptr;
+#ifdef TLAUNCHER_NATIVE_CI
+        int sourceMaxExcess=0,sourceX=0,sourceY=0;size_t sourceViolations=0;
+        for(size_t i=0;i<px.size();++i){const int a=int(px[i]>>24);const int e=std::max({int(px[i]&255)-a,int((px[i]>>8)&255)-a,int((px[i]>>16)&255)-a});if(e>sourceMaxExcess){sourceMaxExcess=e;sourceX=int(i%w);sourceY=int(i/w);}if(e>0)++sourceViolations;}
+        fprintf(stderr,"DOCK_ICON_UPLOAD_PREMULT max-excess=%d violations=%zu at=%d,%d format=BGRA8_PREMULTIPLIED\n",sourceMaxExcess,sourceViolations,sourceX,sourceY);
+#endif
         D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
                                                              D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
         dc->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4, &bp, &out);
@@ -2322,10 +2330,10 @@ private:
                 }
                 const float inset=dd*(1-startScale/100.f)*.5f;
                 const D2D1_RECT_F artwork{r.left+inset,r.top+inset,r.right-inset,r.bottom-inset};
-                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,ciLinearDiagnostic ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
                 else disegnaIconaApp(artwork,alfa,scuro);
             }
-            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, ciLinearDiagnostic ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             else if (v.avvio == AVVIO_CONTROLLO) disegnaIconaControllo(r, alfa, scuro);
             else if (v.avvio == AVVIO_CESTINO) disegnaIconaCestino(r, alfa, scuro, dropSopra == (int)i);
             else {
@@ -4846,20 +4854,30 @@ inline bool Motore::ciSecondaryPresentation(HMONITOR display,const std::function
         {ViewBinding binding(*this,&view);
             render(adesso());if(!::vetro::readCompositionPixels(dc,pixels,size)){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=38\n");return false;}
             const auto origin=origine();RECT shape=rettVetro;OffsetRect(&shape,-origin.x,-origin.y);
+            if(corner==0 && !white){
+                std::vector<UINT> linearPixels;SIZE linearSize{};ciLinearDiagnostic=true;render(adesso());
+                if(::vetro::readCompositionPixels(dc,linearPixels,linearSize)){
+                    int linearMax=0;size_t linearViolations=0;int linearX=0,linearY=0;
+                    for(size_t i=0;i<linearPixels.size();++i){const int a=int(linearPixels[i]>>24);const int e=std::max({int(linearPixels[i]&255)-a,int((linearPixels[i]>>8)&255)-a,int((linearPixels[i]>>16)&255)-a});if(e>linearMax){linearMax=e;linearX=int(i%linearSize.cx);linearY=int(i/linearSize.cx);}if(e>1)++linearViolations;}
+                    fprintf(stderr,"DOCK_INTERPOLATION_COMPARE cubic=HIGH_QUALITY_CUBIC linear=LINEAR linear-max-excess=%d linear-violations=%zu at=%d,%d\n",linearMax,linearViolations,linearX,linearY);
+                }
+                ciLinearDiagnostic=false;render(adesso());::vetro::readCompositionPixels(dc,pixels,size);
+            }
             if(shape.left<2||shape.right+2>=size.cx||shape.bottom<2||shape.bottom>=size.cy){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=40\n");return false;}
             for(int x:{shape.left-2,shape.right+2})if(pixels[size_t(shape.bottom-2)*size.cx+x]>>24){fprintf(stderr,"DOCK_SECONDARY_OUTPUT_FAILURE step=41\n");return false;}
-            size_t visible=0,opaquePixel=SIZE_MAX;bool premultiplied=true;
-            for(size_t index=0;index<pixels.size();++index){const UINT pixel=pixels[index];const auto alpha=pixel>>24;
-                if((pixel&255)>alpha||((pixel>>8)&255)>alpha||((pixel>>16)&255)>alpha){
+            size_t visible=0,opaquePixel=SIZE_MAX,violations=0;int maxExcess=0,maxX=0,maxY=0;bool premultiplied=true;
+            for(size_t index=0;index<pixels.size();++index){const UINT pixel=pixels[index];const int alpha=int(pixel>>24);
+                const int excess=std::max({int(pixel&255)-alpha,int((pixel>>8)&255)-alpha,int((pixel>>16)&255)-alpha});
+                if(excess>0){
                     if(premultiplied)fprintf(stderr,"DOCK_PREMULTIPLIED_PIXEL radius=%d dark=%d at=%zu,%zu RGBA=%08x\n",corner,int(dark),index%size.cx,index/size.cx,pixel);
                     premultiplied=false;
-                    // R8G8B8A8 cubic filtering can differ by one storage quantum
-                    // (observed 9e9f9e9e). Larger excess is a real blending error.
-                    if((pixel&255)>alpha+1||((pixel>>8)&255)>alpha+1||((pixel>>16)&255)>alpha+1)outputValid=false;
+                    if(excess>maxExcess){maxExcess=excess;maxX=int(index%size.cx);maxY=int(index/size.cx);}
+                    if(excess>1){++violations;outputValid=false;}
                 }
                 if(alpha>240)++visible;
                 if(alpha==255&&opaquePixel==SIZE_MAX)opaquePixel=index;
             }
+            fprintf(stderr,"DOCK_PREMULTIPLIED_SUMMARY radius=%d dark=%d mode=%s max-excess=%d violations=%zu at=%d,%d\n",corner,int(dark),ciLinearDiagnostic?"linear":"cubic",maxExcess,violations,maxX,maxY);
             if(opaquePixel!=SIZE_MAX){
                 DwmFlush();HDC screen=GetDC(nullptr);
                 const COLORREF actual=GetPixel(screen,origin.x+LONG(opaquePixel%size.cx),origin.y+LONG(opaquePixel/size.cx));ReleaseDC(nullptr,screen);
