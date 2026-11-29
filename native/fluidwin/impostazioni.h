@@ -35,7 +35,7 @@ struct Valori {
     int dockBarInset=3,dockBarAlignment=1,dockBarOffset=50,dockBarRadius=4,dockCornerRadius=-1,dockCustomRadius=12;
     bool dockBarFullscreen=false;
     bool spotlightEnabled=true,spotlightAltSpace=true;
-    int spotlightMode=1;
+    int spotlightMode=1,spotlightCompactTint=100,spotlightFullscreenTint=100;
     shortcuts::Key spotlightShortcut{},stageShortcut{MOD_CONTROL|MOD_ALT|MOD_WIN,'S'};
     std::array<shortcuts::Key,3> captureKeys{{{MOD_CONTROL|MOD_SHIFT,'S'},{MOD_CONTROL|MOD_SHIFT,'R'},{MOD_CONTROL|MOD_SHIFT,'P'}}};
     bool stageShortcutEnabled=true;
@@ -118,6 +118,7 @@ inline desktopclock::Settings readClock(size_t index) {
     c.x=static_cast<int>(number(L"X",DWORD(-1)));
     c.y=static_cast<int>(number(L"Y",DWORD(-1)));
     for(size_t i=0;i<c.lineOffsets.size();++i)c.lineOffsets[i]=std::clamp(int(number((L"LineOffset"+std::to_wstring(i)).c_str(),0)),-160,160);
+    for(size_t i=0;i<c.lineOpacity.size();++i)c.lineOpacity[i]=std::clamp(int(number((L"LineOpacity"+std::to_wstring(i)).c_str(),100)),0,100);
     c.font=leggiTesto(clockKey(index,L"Font").c_str());
     c.display=leggiTesto(clockKey(index,L"Display").c_str());
     return c;
@@ -129,6 +130,7 @@ inline void saveClock(size_t index,const desktopclock::Settings& c) {
     number(L"Scale",c.scale);number(L"Opacity",c.opacity);number(L"Color",c.color);
     number(L"X",DWORD(c.x));number(L"Y",DWORD(c.y));
     for(size_t i=0;i<c.lineOffsets.size();++i)number((L"LineOffset"+std::to_wstring(i)).c_str(),DWORD(c.lineOffsets[i]));
+    for(size_t i=0;i<c.lineOpacity.size();++i)number((L"LineOpacity"+std::to_wstring(i)).c_str(),DWORD(c.lineOpacity[i]));
     scriviTesto(clockKey(index,L"Font").c_str(),c.font);
     scriviTesto(clockKey(index,L"Display").c_str(),c.display);
 }
@@ -221,6 +223,8 @@ inline void carica() {
     }
     v.stageShortcutEnabled=leggiDword(L"StageHotkeyEnabled",1)!=0;
     v.spotlightMode=std::clamp(int(leggiDword(L"SpotlightMode",1)),0,3);
+    v.spotlightCompactTint=std::clamp(int(leggiDword(L"SpotlightCompactTint",100)),0,100);
+    v.spotlightFullscreenTint=std::clamp(int(leggiDword(L"SpotlightFullscreenTint",100)),0,100);
     v.stage.enabled = leggiDword(L"StageEnabled", 0);
     v.stage.background = std::clamp(int(leggiDword(L"StageBackground", 0)),0,2);
     v.stage.railOpacity = std::clamp(int(leggiDword(L"StageRailOpacity", 0)),0,100);
@@ -277,6 +281,7 @@ inline void salva() {
     scriviDword(L"SpotlightHotkeyMods",v.spotlightShortcut.mods);scriviDword(L"SpotlightHotkeyKey",v.spotlightShortcut.key);
     scriviDword(L"StageHotkeyMods",v.stageShortcut.mods);scriviDword(L"StageHotkeyKey",v.stageShortcut.key);scriviDword(L"StageHotkeyEnabled",v.stageShortcutEnabled);
     scriviDword(L"SpotlightEnabled",v.spotlightEnabled);scriviDword(L"SpotlightAltSpace",v.spotlightAltSpace);scriviDword(L"SpotlightMode",v.spotlightMode);
+    scriviDword(L"SpotlightCompactTint",v.spotlightCompactTint);scriviDword(L"SpotlightFullscreenTint",v.spotlightFullscreenTint);
     for(size_t i=0;i<v.clocks.size();++i)saveClock(i,v.clocks[i]);
     scriviDword(L"StageEnabled",v.stage.enabled);
     scriviDword(L"StageBackground",v.stage.background); scriviDword(L"StageRailOpacity",v.stage.railOpacity);
@@ -1038,6 +1043,22 @@ private:
             }
             if(stage){settings.stageShortcut=next;settings.stageShortcutEnabled=enabled;}else settings.spotlightShortcut=next;
             salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6307&&id<=6312){
+            const int action=id-6307;
+            auto& tint=action<3?valori().spotlightCompactTint:valori().spotlightFullscreenTint;
+            tint=action%3==2?100:std::clamp(tint+(action%3?5:-5),0,100);
+            salva();if(cambiato)cambiato();disegna();return;
+        }
+        if(id>=6472&&id<6490){
+            const int index=(id-6472)/9,action=(id-6472)%9;
+            auto& clock=valori().clocks[index];
+            auto& opacity=clock.lineOpacity[action/3];
+            opacity=action%3==2?100:std::clamp(opacity+(action%3?5:-5),0,100);
+            saveClock(index,clock);
+            if(cambiato)cambiato();
+            disegna();
+            return;
         }
         if(id>=6440&&id<6472){
             const int index=(id-6440)/16,action=(id-6440)%16;
@@ -1844,6 +1865,16 @@ private:
             const wchar_t* labels[]={testi::t(L"Attiva Spotlight",L"Enable Spotlight"),testi::t(L"Attiva scorciatoia",L"Enable shortcut"),L"FluidWin Launcher",testi::t(L"Spotlight compatto",L"Compact Spotlight"),testi::t(L"Spotlight a schermo intero",L"Fullscreen Spotlight"),testi::t(L"Start di Windows",L"Windows Start")};
             for(int i=0;i<6;++i){D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6300+i);aggiungiZona(r,6300+i);v.testo(labels[i],fVoce,{L+16*d,y,R-74*d,y+48*d},inkS);bool on=i==0?valori().spotlightEnabled:i==1?valori().spotlightAltSpace:valori().spotlightMode==i-2;levetta(R-58*d,y+24*d,on?1.f:0.f,(float)e);y+=54*d;}
             {D2D1_RECT_F r{L,y,R,y+48*d};riquadro(r,sopra==6306);aggiungiZona(r,6306);v.testo(shortcuts::label(valori().spotlightShortcut),fVoce,{L+16*d,y,R-16*d,y+48*d},inkS);y+=54*d;}
+            for(int mode=0;mode<2;++mode){
+                const auto label=mode?clockText(L"Độ đậm nền toàn màn hình",L"Fullscreen background opacity"):clockText(L"Độ đậm nền thu gọn",L"Compact background opacity");
+                const int tint=mode?valori().spotlightFullscreenTint:valori().spotlightCompactTint;
+                const int base=6307+mode*3;
+                const D2D1_RECT_F row{L,y,R,y+48*d};
+                riquadro(row,false);v.testo(label,fVoce,{L+16*d,y,R-174*d,y+48*d},inkS);
+                v.testo(std::to_wstring(tint)+L"%",fSotto,{R-174*d,y,R-120*d,y+48*d},inkS);
+                for(int i=0;i<3;++i){const float x=R-(118-36*i)*d;D2D1_RECT_F button{x,y+5*d,x+34*d,y+43*d};aggiungiZona(button,base+i);v.testo(i==0?L"−":i==1?L"+":L"↺",fCentro,button,inkS);}
+                y+=54*d;
+            }
             riga(L"F6",testi::t(L"Alterna Spotlight compatto e schermo intero",L"Switch Compact and Fullscreen Spotlight"));
         }
         if (sezione == S_STAGE) {
@@ -1930,6 +1961,9 @@ private:
                 adjust(10,clockText(L"Kích thước",L"Scale"),clock.scale);
                 adjust(12,clockText(L"Độ trong suốt",L"Opacity"),clock.opacity);
                 const int offsetId=6440+int(i)*16-base;
+                const int opacityId=6472+int(i)*9-base;
+                const wchar_t* opacityLabels[]={clockText(L"Độ đậm giờ",L"Time opacity"),
+                    clockText(L"Độ đậm thứ",L"Weekday opacity"),clockText(L"Độ đậm ngày",L"Date opacity")};
                 const wchar_t* labels[]={clockText(L"Giờ X",L"Time X"),clockText(L"Giờ Y",L"Time Y"),
                     clockText(L"Thứ X",L"Weekday X"),clockText(L"Thứ Y",L"Weekday Y"),
                     clockText(L"Ngày X",L"Date X"),clockText(L"Ngày Y",L"Date Y")};
@@ -1940,6 +1974,8 @@ private:
                     adjust(offsetId+line*4,labels[line*2],clock.lineOffsets[line*2],L"");
                     adjust(offsetId+line*4+2,labels[line*2+1],clock.lineOffsets[line*2+1],L"");
                     row(offsetId+12+line,resets[line],L"");
+                    adjust(opacityId+line*3,opacityLabels[line],clock.lineOpacity[line]);
+                    row(opacityId+line*3+2,opacityLabels[line],clockText(L"Đặt lại",L"Reset"));
                 }
                 row(offsetId+15,clockText(L"Đặt lại bố cục",L"Reset layout"),L"");
                 y+=8*d;

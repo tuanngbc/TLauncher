@@ -172,6 +172,16 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         appearance.lineOffsets.fill(0);
         clock.configure(appearance,false,true);
         if(clock.ciPixels!=acceptedPixels)return 196;
+        appearance.lineOpacity={100,0,100};
+        clock.configure(appearance,false,true);
+        if(clock.ciPixels==acceptedPixels||clock.ciPixels.empty()||
+            std::any_of(clock.ciPixels.begin(),clock.ciPixels.end(),[](unsigned p){
+                return std::max({p&255,(p>>8)&255,(p>>16)&255})>(p>>24);
+            }))return 196;
+        clockreference::save({clock.ciSize,clock.ciPixels},evidence/L"clock-weekday-opacity-zero.bmp");
+        appearance.lineOpacity={100,100,100};
+        clock.configure(appearance,false,true);
+        if(clock.ciPixels!=acceptedPixels)return 196;
         appearance.language=1;appearance.scale=100;
         for(SYSTEMTIME sample:{SYSTEMTIME{2026,11,0,29,12,34,0,0},SYSTEMTIME{2026,11,1,30,12,34,0,0},SYSTEMTIME{2026,12,6,5,12,34,0,0}}){
             clock.frozen=sample;clock.configure(appearance,false,true);

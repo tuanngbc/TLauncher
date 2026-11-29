@@ -159,8 +159,11 @@ public:
         return !sources.empty();
     }
 
+    int compactTint=100, fullscreenTint=100;
+    void refreshAppearance(){if(apertaOra)disegna();}
     void apri() {
         if (apertaOra) { chiudi(); return; }
+        const bool reversing=chiudendo;
         catalogGeneration=appcatalog::generation;
         if (!v.fin) {
             if (!v.crea(L"TLauncher.Native.Ricerca", vetro::procedura<Ricerca>, this, true)) return;
@@ -179,7 +182,7 @@ public:
             fSezione = v.formato(11 * d, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         }
         app = elencoApp ? elencoApp() : std::vector<std::pair<std::wstring, std::wstring>>{};
-        testo.clear(); risultati.clear(); file.clear(); folder.clear(); page=0; sel = 0; sopra = -1; selUtente = false; saltaBasso = false;
+        if(!reversing){testo.clear(); risultati.clear(); file.clear(); folder.clear(); page=0; sel = 0; sopra = -1; selUtente = false; saltaBasso = false;}
         // (il mouse di adesso: un primo WM_MOUSEMOVE della finestra che cresce sotto il puntatore fermo non e' una
         // scelta, R20261121-124830 su S1 del giro 2)
         { POINT pm{}; GetCursorPos(&pm); ultimoMouse = (DWORD)MAKELONG((short)pm.x, (short)pm.y); }
@@ -189,10 +192,12 @@ public:
         verifiedIcons.clear();
         larg = (int)std::lround(680 * d);
         x = (a.left + a.right - larg) / 2; y = a.top + (int)std::lround((a.bottom - a.top) * 0.22);
-        primaDi = GetForegroundWindow();
+        if(!reversing)primaDi = GetForegroundWindow();
         apertaOra = true; chiudendo = false; tAnim = adesso(); ripreso = false;
-        scalaW = 0.80; spostaY = 16 * d;   // come al primo fotogramma dell'animazione
-        v.alfa(0);
+        if(!reversing)animationOpacity=0;
+        animationFrom=animationOpacity;
+        scalaW=.94+.06*animationOpacity;spostaY=(1-animationOpacity)*8*d;
+        v.alfa(animationOpacity);
         ridimensiona();
         // onda (goccia d'acqua e luce sui bordi), appena sotto la ricerca; i suoi fotogrammi danno anche il ritmo al
         // riquadro. Prima di mostrare la ricerca: l'onda fotografa lo schermo com'e' adesso, senza di lei
@@ -213,7 +218,7 @@ public:
 
     void chiudi(bool restituisciFuoco = true) {
         if (!apertaOra) return;
-        apertaOra = false; chiudendo = true; tAnim = adesso();annullaLavoro();
+        apertaOra = false; chiudendo = true; tAnim = adesso();animationFrom=animationOpacity;annullaLavoro();
         if(GetCapture()==v.fin)ReleaseCapture();dragFrom=-1;dragMoved=false;
         KillTimer(v.fin, 2);
         KillTimer(v.fin,3);KillTimer(v.fin,4);KillTimer(v.fin,5);
@@ -353,7 +358,8 @@ private:
     bool chiudendo = false;
     double tAnim = 0;
     double scalaW = 1, spostaY = 0;   // larghezza (frazione) e spostamento verticale (px) di adesso
-    static constexpr double DURATA_APRI = 0.42, DURATA_CHIUDI = 0.16;
+    double animationFrom=0,animationOpacity=0;
+    static constexpr double DURATA_APRI = .25, DURATA_CHIUDI = .20;
 
     static double adesso() {
         static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
@@ -364,24 +370,16 @@ private:
         if (!apertaOra && !chiudendo) return;
         const float d = v.dpi;
         const double e = adesso() - tAnim;
-        double a;
-        bool finita;
-        if (apertaOra) {
-            const double m = vetro::molla(e / DURATA_APRI);
-            scalaW = 0.80 + 0.20 * m;
-            spostaY = (1 - m) * 16 * d;
-            a = vetro::uscita(e / 0.15);
-            finita = e >= DURATA_APRI;
-            if (finita) { scalaW = 1; spostaY = 0; a = 1; }
-        } else {
-            const double k = vetro::uscita(e / DURATA_CHIUDI);
-            scalaW = 1 - 0.06 * k;
-            spostaY = -8 * d * k;
-            a = 1 - k;
-            finita = e >= DURATA_CHIUDI;
-        }
+        BOOL animated=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animated,0);
+        const double duration=(apertaOra?DURATA_APRI:DURATA_CHIUDI)/.70;
+        const double progress=animated?std::clamp(e/duration,0.,1.):1.;
+        const double k=progress*progress*(3-2*progress);
+        const bool finita=progress>=1.;
+        animationOpacity=animationFrom+((apertaOra?1.:0.)-animationFrom)*k;
+        scalaW=.94+.06*animationOpacity;
+        spostaY=(1-animationOpacity)*8*d;
         ridimensiona();
-        v.alfa(a);
+        v.alfa(animationOpacity);
         disegna();
         if (!finita) return;
         vetro::fermaBattito(v.fin, 1);
@@ -788,8 +786,12 @@ private:
     void disegna() {
         if (!apertaOra && !chiudendo) return;
         if(giroIcone!=v.giroRt||bitmapSize!=iconSize(v.dpi))chiediIcone();
-        if (!v.inizia()) return;
-        if(fullscreen){drawFullscreen();v.finisci();return;}
+        if (!v.inizia((fullscreen?fullscreenTint:compactTint)/100.f)) return;
+        if(fullscreen){
+            const float z=float(scalaW);
+            v.rt->SetTransform(D2D1::Matrix3x2F::Scale(z,z,{v.W*.5f,v.H*.5f}));
+            drawFullscreen();v.finisci();return;
+        }
         const float d = v.dpi, W = (float)v.W;
         const D2D1_COLOR_F ink = v.inchiostro(), tenue = v.inchiostro(0.55f);
         // lente

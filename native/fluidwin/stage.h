@@ -216,7 +216,7 @@ class Manager {
                 case WM_PAINT: owner->draw(*this); return true;
                 case WM_NCHITTEST: {
                     POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&point);
-                    if(!hidden&&owner->settings.background==0&&owner->settings.railOpacity==0&&hit(point)<0){r=HTTRANSPARENT;return true;}
+                    if(!hidden&&owner->settings.background==0&&hit(point)<0){r=HTTRANSPARENT;return true;}
                     break;
                 }
                 case WM_MOUSEACTIVATE: r=MA_NOACTIVATE; return true;
@@ -303,6 +303,7 @@ public:
     Settings settings;
     std::function<std::vector<Window>()> inventory;
     std::function<void(HWND)> activation;
+    std::function<void(const char*)> diagnostic;
     std::function<RECT(HMONITOR)> reserved;
     std::function<std::vector<RECT>(HMONITOR)> exclusions;
     std::function<bool(HMONITOR)> fullscreen;
@@ -314,6 +315,10 @@ public:
         settings=s;stampa::retain(s.enabled);
         if(!s.enabled) { stop(); return; }
         rebuildAll();
+    }
+    void captureEvent(HWND h){
+        const auto w=std::find_if(windows.begin(),windows.end(),[&](const Window& candidate){return candidate.hwnd==h;});
+        if(w!=windows.end()){requestCapture(*w,true);pollCapture();}
     }
     void changed() {
         if(!settings.enabled) return;
@@ -351,11 +356,14 @@ public:
             }
 
         }
+        if(!windows.empty()){
+            if(pending.size()<24)requestCapture(windows[prefetchCursor++%windows.size()]);
+        }
         pollCapture();
     }
     void stop() {
         closePeek(); rails.clear(); windows.clear();stampa::retain(false);
-        if(capture) stampa::abbandona(capture); capture=nullptr; capturing={};
+        if(capture) stampa::abbandona(capture); capture=nullptr; capturing={}; pending.clear(); retryAfter.clear(); priorityBurst=0;
     }
     size_t windowCount() const {return windows.size();}
     size_t railCount() const {return rails.size();}
@@ -392,7 +400,7 @@ public:
         return vetro::readCompositionPixels(glass.compositionContext,pixels,size);
     }
     size_t ciThumbnailCount()const{size_t n=0;for(const auto&r:rails)for(const auto&c:r->cards)if(c.thumbnail)n++;return n;}
-    bool ciCapturePending()const{return capture!=nullptr;}
+    bool ciCapturePending()const{return capture!=nullptr||!pending.empty();}
     bool ciAnimating()const{for(const auto&r:rails)if(r->animating)return true;return false;}
     size_t ciDeparting()const{size_t n=0;for(const auto&r:rails)n+=r->departing.size();return n;}
     HTHUMBNAIL ciThumbnail()const{return rails.empty()||rails[0]->cards.empty()?nullptr:rails[0]->cards[0].thumbnail;}
@@ -411,6 +419,11 @@ private:
     Peek peek;
     stampa::Lavoro* capture=nullptr;
     Window capturing;
+    struct Pending {Window window; bool priority=false;};
+    std::vector<Pending> pending;
+    struct Retry {uint64_t generation=0; ULONGLONG after=0; unsigned attempts=0;};
+    std::unordered_map<HWND,Retry> retryAfter;
+    unsigned priorityBurst=0; size_t prefetchCursor=0;
     ULONGLONG captureAt=0;
     void activate(const Window& w) {Window copy=w;closePeek();if(copy.valid()&&activation)activation(copy.hwnd);}
     void closePeek() {peek.close();}
@@ -431,9 +444,9 @@ private:
         for(auto m:monitors) {
             if(settings.monitor!=2&&m!=chosen) continue;
             auto r=std::make_unique<Rail>(this);r->monitor=m;
-            if(!r->glass.crea(L"TLauncher.Native.Stage",vetro::procedura<Rail>,r.get(),false,2,settings.background==1&&settings.railOpacity>0,true,true)) continue;
+            if(!r->glass.crea(L"TLauncher.Native.Stage",vetro::procedura<Rail>,r.get(),false,1,false,true,true)) continue;
             const COLORREF noBorder=0xfffffffeu;DwmSetWindowAttribute(r->glass.fin,34,&noBorder,sizeof(noBorder));
-            if(settings.background==0&&settings.railOpacity==0){
+            if(settings.background==0){
                 // The premultiplied composition surface owns alpha; no whole-rail frame.
                 const int noNonClient=1;DwmSetWindowAttribute(r->glass.fin,2,&noNonClient,sizeof(noNonClient));
                 const int square=1;DwmSetWindowAttribute(r->glass.fin,DWMWA_WINDOW_CORNER_PREFERENCE,&square,sizeof(square));
@@ -582,20 +595,65 @@ private:
         layout(rail);
     }
     void requestCapture(const Window& w,bool refresh=false) {
-        if(capture||!w.valid()||IsIconic(w.hwnd))return;
+        if(!w.valid()||IsIconic(w.hwnd))return;
+        const auto same=[&](const Window& q){return q.hwnd==w.hwnd&&q.pid==w.pid&&q.tid==w.tid&&q.generation==w.generation;};
+        if(capture&&same(capturing))return;
+        if(refresh&&retryAfter.size()>128)retryAfter.clear();
         if(!refresh&&stampa::lastImage(w.hwnd))return;
-        RECT r{};GetWindowRect(w.hwnd,&r);
-        // Bound the shared service input; reject enormous surfaces rather than allocating them.
-        if((long long)(r.right-r.left)*(r.bottom-r.top)>12000000)return;
-        capture=stampa::avvia(w.hwnd,r.right-r.left,r.bottom-r.top,THREAD_PRIORITY_BELOW_NORMAL,true,settings.perspective);
-        if(capture){capturing=w;captureAt=GetTickCount64();}
+        const auto now=GetTickCount64();
+        auto retry=retryAfter.find(w.hwnd);
+        if(retry!=retryAfter.end()&&retry->second.generation==w.generation&&(now<retry->second.after||(!refresh&&retry->second.attempts>=3)))return;
+        auto duplicate=std::find_if(pending.begin(),pending.end(),[&](const Pending& p){return same(p.window);});
+        if(duplicate!=pending.end()){duplicate->priority|=refresh;return;}
+        if(pending.size()>=48){
+            if(!refresh)return;
+            auto replace=std::find_if(pending.rbegin(),pending.rend(),[](const Pending& p){return !p.priority;});
+            if(replace==pending.rend())return;
+            pending.erase(std::next(replace).base());
+        }
+        pending.push_back({w,refresh});
     }
     void pollCapture() {
-        if(!capture)return;
-        if(!stampa::pronta(capture)) {if(GetTickCount64()-captureAt>800){stampa::abbandona(capture);capture=nullptr;}return;}
-        // The snapshot-only worker has already stored the bounded thumbnail.
-        stampa::abbandona(capture);
-        capture=nullptr;
+        const auto now=GetTickCount64();
+        if(capture){
+            const bool completed=stampa::pronta(capture);
+            const bool valid=capturing.valid();
+            if(!completed&&valid&&now-captureAt<=800)return;
+            if(diagnostic){
+                char line[300];
+                snprintf(line,sizeof(line),"Stage capture hwnd=%p pid=%lu tid=%lu generation=%llu elapsed=%llu outcome=%s backend=%s wgc=0x%08lx size=%dx%d",capturing.hwnd,
+                    (unsigned long)capturing.pid,(unsigned long)capturing.tid,(unsigned long long)capturing.generation,(unsigned long long)(now-captureAt),
+                    !valid?"stale":!completed?"timeout":capture->outcome,completed?capture->backend:"pending",
+                    completed?(unsigned long)capture->wgcStatus:0ul,capture->w,capture->hh);
+                diagnostic(line);
+            }
+            stampa::abbandona(capture);capture=nullptr;capturing={};
+        }
+        std::erase_if(retryAfter,[&](const auto& p){return !IsWindow(p.first);});
+        while(!pending.empty()){
+            auto best=pending.begin();
+            if(priorityBurst<2){
+                auto preferred=std::find_if(pending.begin(),pending.end(),[](const Pending& p){return p.priority;});
+                if(preferred!=pending.end())best=preferred;
+            }
+            const auto item=*best;pending.erase(best);
+            const auto& w=item.window;
+            if(!w.valid()||IsIconic(w.hwnd))continue;
+            RECT r{};
+            if(!GetWindowRect(w.hwnd,&r))continue;
+            const int width=r.right-r.left,height=r.bottom-r.top;
+            auto& retry=retryAfter[w.hwnd];
+            if(retry.generation!=w.generation)retry={w.generation,0,0};
+            retry.attempts=std::min(3u,retry.attempts+1);retry.after=now+2000*retry.attempts;
+            DWORD cloaked=0;
+            DwmGetWindowAttribute(w.hwnd,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));
+            if(cloaked||width<=0||height<=0||static_cast<long long>(width)*height>12000000){
+                if(diagnostic){char line[180];snprintf(line,sizeof(line),"Stage capture skipped hwnd=%p size=%dx%d reason=%s",w.hwnd,width,height,cloaked?"cloaked":"source-size");diagnostic(line);}
+                continue;
+            }
+            capture=stampa::avvia(w.hwnd,width,height,THREAD_PRIORITY_BELOW_NORMAL,true,true);
+            if(capture){capturing=w;captureAt=now;priorityBurst=item.priority?priorityBurst+1:0;return;}
+        }
     }
     ID2D1Bitmap* snapshot(const Window& w,vetro::Finestra& v) {
         if(!w.valid())return nullptr;
@@ -619,7 +677,7 @@ private:
             SIZE sz{};DwmQueryThumbnailSourceSize(c.thumbnail,&sz);RECT r=c.presentation(rail.glass.dpi,settings.right);r.bottom-=int(25*rail.glass.dpi);r=aspectFit(sz.cx,sz.cy,r);
             DWM_THUMBNAIL_PROPERTIES p{};p.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY|DWM_TNP_SOURCECLIENTAREAONLY;p.rcDestination=r;p.fVisible=TRUE;p.opacity=BYTE(std::lround(c.opacity*255));p.fSourceClientAreaOnly=FALSE;DwmUpdateThumbnailProperties(c.thumbnail,&p);
             requestCapture(w);
-        }
+        }else{c.bitmap=snapshot(w,rail.glass);requestCapture(w);}
     }
     RECT projectedIcon(RECT card,float dpi) const {
         const LONG side=std::min(LONG(38*dpi),(card.bottom-card.top)/3);
@@ -691,7 +749,7 @@ private:
             if(rail.inputMaskInstalled){rail.inputMask.clear();rail.inputMaskInstalled=false;SetWindowRgn(v.fin,nullptr,FALSE);}
             v.finisci();return;
         }
-        if(settings.background==0&&settings.railOpacity==0){
+        if(settings.background==0){
             // HTTRANSPARENT alone only forwards within the same input thread.
             // Exclude the gaps from the HWND itself so windows in other processes
             // receive clicks too. Cache geometry to avoid synthetic mouse loops.

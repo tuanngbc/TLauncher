@@ -2286,10 +2286,17 @@ private:
         auto blend=[&](float a,float b){return a+(b-a)*collapsed;};
         fondoL=blend(fondoL,bar.left);fondoR=blend(fondoR,bar.right);
         fondoT=blend(fondoT,bar.top);fondoB=blend(fondoB,bar.bottom);
-        const D2D1_RECT_F dockShape{fondoL,fondoT,fondoR,fondoB};
+        D2D1_RECT_F dockShape{fondoL,fondoT,fondoR,fondoB};
+        const bool barSettled=collapsed>=1.f;
+        if(barSettled){
+            const float w=std::max(1.f,std::round(dockShape.right-dockShape.left));
+            const float h=std::max(1.f,std::round(dockShape.bottom-dockShape.top));
+            dockShape.left=std::round(dockShape.left);dockShape.top=std::round(dockShape.top);
+            dockShape.right=dockShape.left+w;dockShape.bottom=dockShape.top+h;
+        }
         const float radius=std::clamp(blend(dockRadius<0?RAGGIO:dockRadius*dpi,barRadius*dpi),0.f,std::max(0.f,std::min(dockShape.bottom-dockShape.top,dockShape.right-dockShape.left)/2));
-        disegnaFondo(dockShape, scuro, blend(opacita,barOpacity/100.f), coloreAuto ? nullptr : &coloreFondo, radius);
-        aggiornaVetro(vetro, rettVetro, fondoL, fondoT, fondoR, fondoB, int(std::lround(radius)));
+        disegnaFondo(dockShape, scuro, blend(opacita,barOpacity/100.f), coloreAuto ? nullptr : &coloreFondo, radius, false, 1.f-collapsed);
+        aggiornaVetro(vetro, rettVetro, dockShape.left, dockShape.top, dockShape.right, dockShape.bottom, int(std::lround(radius)));
         zonaDockL = fondoL; zonaDockR = fondoR;
 
         if(collapsed>0)dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -2477,7 +2484,7 @@ private:
         };
         const bool onlyBar=collapsed>=.999f;
         const RECT rd = onlyBar ? rettFin(dockShape.left-1,dockShape.top-1,dockShape.right+1,dockShape.bottom+1) : rettFin(fondoL - 2, std::min(regTop - 2, (float)H), fondoR + 2, (float)H);
-        const int hitRadius=onlyBar&&radius>0?int(std::ceil(radius))+1:0;
+        const int hitRadius=0; // Padded input region; D2D owns silhouette coverage.
         const RECT rs = collapsed<.999f&&isola.right > isola.left ? rettFin(isola.left - 2, std::min(isola.top - 2, (float)H), isola.right + 2, (float)H) : RECT{};
         RECT re{};
         if (etichettaAlfa > 0.01) re = {(int)rettEtichetta.left - 2, (int)rettEtichetta.top - 2, (int)rettEtichetta.right + 2, (int)rettEtichetta.bottom + 2};
@@ -2862,12 +2869,16 @@ private:
     // velo chiaro, bordo luminoso e sottile contorno scuro: stessa forma del vetro sotto
     // fondo di vetro (velo e bordi sopra il vetro acrilico); a: opacita' (quella del dock, impostazione; 1 i pannelli)
     // tinta: colore scelto per il dock (nullptr: chiaro o scuro col tema), piu' coprente perche' si veda
-    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1, bool popup = false) {
+    void disegnaFondo(const D2D1_RECT_F& f, bool scuro, float a = 1, const D2D1_COLOR_F* tinta = nullptr, float radius = -1, bool popup = false, float border = 1.f) {
         if(radius<0)radius=RAGGIO;
         pennello->SetColor(tinta ? D2D1::ColorF(tinta->r, tinta->g, tinta->b, 0.62f * a)
                                  : scuro ? D2D1::ColorF(0.12f, 0.12f, 0.14f, (popup ? .62f : .35f) * a) : D2D1::ColorF(1, 1, 1, (popup ? .82f : .38f) * a));
+        const auto aa=dc->GetAntialiasMode();
+        dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         dc->FillRoundedRectangle({f, radius, radius}, pennello);
-        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.14f * a) : D2D1::ColorF(1, 1, 1, 0.75f * a));
+        dc->SetAntialiasMode(aa);
+        if(border<=0.f)return;
+        pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.14f * a * border) : D2D1::ColorF(1, 1, 1, 0.75f * a * border));
         dc->DrawRoundedRectangle({{f.left + 0.5f, f.top + 0.5f, f.right - 0.5f, f.bottom - 0.5f}, std::max(0.0f, radius - 0.5f), std::max(0.0f, radius - 0.5f)}, pennello, 1.0f);
     }
 

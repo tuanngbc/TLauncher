@@ -19,6 +19,7 @@ struct Settings {
     COLORREF color=RGB(185,231,245);
     std::wstring font, display;
     int x=-1,y=-1;
+    std::array<int,3> lineOpacity{100,100,100};
     std::array<int,6> lineOffsets{}; // X/Y in design units: time, weekday, date.
     bool operator==(const Settings&)const=default;
 };
@@ -218,7 +219,7 @@ private:
         const bool classic=config.style==0;
         const wchar_t* straight=config.font.empty()?(classic?L"Steelfish Rg":L"Gravity"):config.font.c_str();
         const wchar_t* script=config.font.empty()&&classic?L"la Compagnie des Ombres":straight;
-        struct Run {std::wstring text;HFONT font;COLORREF color;RECT rect;SCRIPT_STRING_ANALYSIS shaping=nullptr;};
+        struct Run {std::wstring text;HFONT font;COLORREF color;RECT rect;SCRIPT_STRING_ANALYSIS shaping=nullptr;int line;};
         std::vector<Run> runs;
         RECT canvas{0,0,LONG(320*scale),LONG((config.date?(classic?230:135):105)*scale)};
         RECT defaultCanvas=canvas;
@@ -275,7 +276,7 @@ private:
             OffsetRect(&rect,LONG(std::lround(config.lineOffsets[line*2]*scale)),
                 LONG(std::lround(config.lineOffsets[line*2+1]*scale)));
             include(canvas);
-            runs.push_back({std::move(rendered),font,color,rect,shaping});
+            runs.push_back({std::move(rendered),font,color,rect,shaping,line});
         };
         layout(hour,straight,classic?100:70,0,config.color,0);
         if(config.date){
@@ -297,7 +298,12 @@ private:
         auto* pixels=static_cast<unsigned*>(data);
         std::fill_n(pixels,size_t(width)*height,0u);
         SetBkMode(dc,TRANSPARENT);
+        const size_t count=size_t(width)*height;
+        const bool separate=std::any_of(runs.begin(),runs.end(),[&](const Run& run){return config.lineOpacity[run.line]!=100;});
+        std::vector<unsigned> layers;
+        if(separate)layers.resize(count);
         for(auto& run:runs){
+            if(separate)std::fill_n(pixels,count,0u);
             RECT rect=run.rect;OffsetRect(&rect,-canvas.left,-canvas.top);
             const auto previous=SelectObject(dc,run.font);SetTextColor(dc,run.color);
             if(run.shaping){
@@ -309,9 +315,25 @@ private:
 
             }
             SelectObject(dc,previous);DeleteObject(run.font);
+            if(separate){
+                GdiFlush();
+                const unsigned opacity=unsigned(config.lineOpacity[run.line]);
+                for(size_t i=0;i<count;++i){
+                    const auto rgb=pixels[i]&0xffffff;
+                    if(!rgb)continue;
+                    const auto alpha=std::max({rgb&255,(rgb>>8)&255,rgb>>16});
+                    const auto inverse=255-(alpha*opacity+50)/100;
+                    const unsigned src=rgb|(alpha<<24), dst=layers[i];
+                    unsigned out=0;
+                    for(int shift=0;shift<32;shift+=8)
+                        out|=((((src>>shift)&255)*opacity+50)/100+(((dst>>shift)&255)*inverse+127)/255)<<shift;
+                    layers[i]=out;
+                }
+            }
         }
         GdiFlush();
-        for(size_t i=0;i<size_t(width)*height;++i){
+        if(separate)std::copy(layers.begin(),layers.end(),pixels);
+        else for(size_t i=0;i<count;++i){
             const unsigned rgb=pixels[i]&0xffffff;
             const unsigned alpha=std::max({rgb&255,(rgb>>8)&255,rgb>>16});
             pixels[i]=rgb|(alpha<<24);

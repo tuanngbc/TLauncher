@@ -3986,6 +3986,7 @@ static constexpr UINT_PTR TIMER_STAGE_CHANGE=0x5354;
 static constexpr UINT_PTR TIMER_SPOTLIGHT_PREFETCH=0x5310;
 static void stageEvent(DWORD ev,HWND h){
     if(!gStage.settings.enabled)return;DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(pid==GetCurrentProcessId())return;
+    if(ev==EVENT_SYSTEM_MINIMIZESTART||ev==EVENT_SYSTEM_MINIMIZEEND)gStage.captureEvent(h);
     switch(ev){case EVENT_SYSTEM_FOREGROUND:case EVENT_SYSTEM_MINIMIZESTART:case EVENT_SYSTEM_MINIMIZEEND:case EVENT_OBJECT_SHOW:case EVENT_OBJECT_HIDE:case EVENT_OBJECT_DESTROY:case EVENT_OBJECT_NAMECHANGE:
         SetTimer(gMessaggi,TIMER_STAGE_CHANGE,60,nullptr);break;}
 }
@@ -4190,6 +4191,7 @@ static void applicaImpostazioni() {
     const impostazioni::Valori& v = impostazioni::valori();
     gStage.configure(v.stage);
     configureDesktopClocks();
+    gRicerca.compactTint=v.spotlightCompactTint;gRicerca.fullscreenTint=v.spotlightFullscreenTint;gRicerca.refreshAppearance();
     if(!v.spotlightEnabled||v.spotlightMode==0||v.spotlightMode==3)gRicerca.ferma();
     if(gMessaggi){
         if(!gSpotlightHotkey.apply(gMessaggi,v.spotlightShortcut,v.spotlightEnabled&&v.spotlightAltSpace))logf("Spotlight shortcut unavailable; previous binding preserved");
@@ -4921,6 +4923,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if(enabled&&((stage&&s.spotlightEnabled&&s.spotlightAltSpace&&key==s.spotlightShortcut)||(!stage&&s.stageShortcutEnabled&&key==s.stageShortcut)))return false;
         return (stage?gStageHotkey:gSpotlightHotkey).apply(gMessaggi,key,enabled);
     };
+    gStage.diagnostic=[](const char* message){logf("%s",message);};
     gStage.inventory=[] { return gDockOk?gDock.stageWindows():std::vector<stage::Window>{}; };
     gStage.activation=[](HWND h) {if(gDockOk)gDock.activateStageWindow(h);};
     gStage.icon=[](ID2D1RenderTarget* target,const std::wstring& path,int size) {return gDockOk?gDock.sharedIcon(target,path,size):nullptr;};

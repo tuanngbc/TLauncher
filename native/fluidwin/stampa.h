@@ -75,23 +75,24 @@ inline bool remember(HWND hwnd,DWORD pid,DWORD tid,uint64_t token,int w,int h,co
     while(bytes>16*1024*1024&&!saved.empty()){auto old=std::min_element(saved.begin(),saved.end(),[](auto&a,auto&b){return a.second->at<b.second->at;});bytes-=old->second->pixels.size()*4;saved.erase(old);}
     return true;
 }
-struct Lavoro { HWND h; int w, hh; std::vector<UINT> px; BOOL ok; HANDLE fatto; LONG rif; DWORD pid=0,tid=0;uint64_t generation=0; bool snapshotOnly=false,wgc=false;std::atomic<bool> canceled{false}; };
+struct Lavoro { HWND h; int w, hh; std::vector<UINT> px; BOOL ok; HANDLE fatto; LONG rif; DWORD pid=0,tid=0;uint64_t generation=0; bool snapshotOnly=false,wgc=false;std::atomic<bool> canceled{false};const char* outcome="no-frame";const char* backend="none";HRESULT wgcStatus=E_PENDING; };
 
 // Finestre con una foto ancora in corso (thread fermo dentro PrintWindow perche' l'app non risponde): finche' non
 // finisce non se ne avvia un'altra, altrimenti thread e memoria (una DIB grande quanto la finestra per ognuno) si
 // accumulerebbero. (Mai liberato: un thread fermo puo' finire anche durante la chiusura di FluidWin)
-struct InCorso { CRITICAL_SECTION cs; std::vector<HWND> h; InCorso() { InitializeCriticalSection(&cs); } };
+struct InCorso { CRITICAL_SECTION cs; std::vector<HWND> h,snapshots; InCorso() { InitializeCriticalSection(&cs); } };
 inline InCorso& inCorso() { static InCorso* i = new InCorso; return *i; }
-inline bool prenota(HWND h) {
+inline bool prenota(HWND h,bool snapshot=false) {
     InCorso& c = inCorso(); EnterCriticalSection(&c.cs);
-    const bool libera = std::find(c.h.begin(), c.h.end(), h) == c.h.end();
-    if (libera) c.h.push_back(h);
+    const bool libera = (!snapshot||c.snapshots.size()<2)&&std::find(c.h.begin(), c.h.end(), h) == c.h.end();
+    if (libera){c.h.push_back(h);if(snapshot)c.snapshots.push_back(h);}
     LeaveCriticalSection(&c.cs);
     return libera;
 }
 inline void libera(HWND h) {
     InCorso& c = inCorso(); EnterCriticalSection(&c.cs);
     c.h.erase(std::remove(c.h.begin(), c.h.end(), h), c.h.end());
+    std::erase(c.snapshots,h);
     LeaveCriticalSection(&c.cs);
 }
 
@@ -100,18 +101,18 @@ inline void lascia(Lavoro* l) { if (InterlockedDecrement(&l->rif) == 0) { CloseH
 
 inline bool captureWgc(Lavoro& l) {
     const HRESULT apartment=RoInitialize(RO_INIT_MULTITHREADED);
-    if(FAILED(apartment))return false;
+    if(FAILED(apartment)){l.wgcStatus=apartment;return false;}
     struct Apartment {~Apartment(){RoUninitialize();}} cleanup;
     const auto& graphics=gpu::condivisa();
     viva::Cattura capture;
-    if(!capture.avvia(graphics.dev,l.h,12000000))return false;
+    if(!capture.avvia(graphics.dev,l.h,12000000)){l.wgcStatus=E_NOTIMPL;return false;}
     const int w=capture.larghezza(),h=capture.altezza();
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
     desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ID3D11Texture2D* texture=nullptr;
-    if(FAILED(graphics.dev->CreateTexture2D(&desc,nullptr,&texture)))return false;
+    l.wgcStatus=graphics.dev->CreateTexture2D(&desc,nullptr,&texture);if(FAILED(l.wgcStatus))return false;
     struct Texture {ID3D11Texture2D* value;~Texture(){value->Release();}} release{texture};
     const ULONGLONG deadline=GetTickCount64()+250;
     bool copied=false;
@@ -133,21 +134,22 @@ inline bool captureWgc(Lavoro& l) {
                 struct Mapping {ID3D11DeviceContext* ctx;ID3D11Texture2D* tex;~Mapping(){ctx->Unmap(tex,0);}} unmap{graphics.ctx,texture};
                 return remember(l.h,l.pid,l.tid,l.generation,width,height,static_cast<const UINT*>(mapped.pData),mapped.RowPitch/4,true,&l.canceled);
             }
-            if(hr!=DXGI_ERROR_WAS_STILL_DRAWING)break;
+            if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){l.wgcStatus=hr;return false;}
         }
         Sleep(8);
     }
-    return false;
+    l.wgcStatus=HRESULT_FROM_WIN32(ERROR_TIMEOUT);return false;
 }
 
 inline DWORD WINAPI thread(LPVOID p) {
     Lavoro* l = (Lavoro*)p;
     DWORD affinity=0;
     if(l->snapshotOnly&&GetWindowDisplayAffinity(l->h,&affinity)&&affinity){
+        l->outcome="protected";
         libera(l->h);SetEvent(l->fatto);lascia(l);return 0;
     }
     if(l->wgc){
-        try{l->ok=captureWgc(*l);}catch(const std::bad_alloc&){}
+        try{l->backend="WGC";l->ok=captureWgc(*l);if(l->ok)l->outcome="saved";}catch(const std::bad_alloc&){l->wgcStatus=E_OUTOFMEMORY;}
         if(l->ok||l->canceled.load()||IsIconic(l->h)){
             libera(l->h);SetEvent(l->fatto);lascia(l);return 0;
         }
@@ -158,6 +160,7 @@ inline DWORD WINAPI thread(LPVOID p) {
     HBITMAP dib = CreateDIBSection(scr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (dib && bits && mem) {
         HGDIOBJ vecchio = SelectObject(mem, dib);
+        l->backend="PrintWindow";
         l->ok = PrintWindow(l->h, mem, PW_RENDERFULLCONTENT);
         GdiFlush();
         // (memoria finita: foto non riuscita invece di un'eccezione che chiuderebbe FluidWin, R20261121-001054-S18)
@@ -168,6 +171,7 @@ inline DWORD WINAPI thread(LPVOID p) {
         else if (l->ok) { try { l->px.assign((const UINT*)bits, (const UINT*)bits + (size_t)l->w * l->hh); } catch (const std::bad_alloc&) { l->ok = FALSE; l->px.clear(); } }
         SelectObject(mem, vecchio);
     }
+    l->outcome=l->ok?"saved":"no-frame";
     if (dib) DeleteObject(dib);
     if (mem) DeleteDC(mem);
     ReleaseDC(nullptr, scr);
@@ -183,7 +187,7 @@ inline DWORD WINAPI thread(LPVOID p) {
 inline Lavoro* avvia(HWND h, int w, int hh, int priorita = THREAD_PRIORITY_NORMAL, bool snapshotOnly = false, bool wgc=false) {
     // (al massimo 8K x 8K: una finestra piu' grande e' un errore o un caso che non vale due copie in memoria)
     if (w <= 0 || hh <= 0 || (long long)w * hh > 7680LL * 4320 * 2 || !IsWindow(h) || IsHungAppWindow(h)) return nullptr;
-    if (!prenota(h)) return nullptr;   // ce n'e' gia' una ferma su questa finestra
+    if (!prenota(h,snapshotOnly)) return nullptr;   // ce n'e' gia' una ferma su questa finestra
     Lavoro* l = new Lavoro{h, w, hh, {}, FALSE, CreateEventW(nullptr, TRUE, FALSE, nullptr), 2};
     l->snapshotOnly=snapshotOnly;l->wgc=wgc;
     l->tid=GetWindowThreadProcessId(h,&l->pid);if(keepSnapshots)l->generation=generation(h);
