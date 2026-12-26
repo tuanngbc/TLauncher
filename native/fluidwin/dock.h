@@ -381,6 +381,14 @@ public:
     void ciBorder(){controllaBordo();}
     void ciAppearance(int radius,bool dark){dockRadius=radius;coloreAuto=false;fondoScuro=dark;coloreFondo=dark?D2D1::ColorF(.12f,.12f,.14f):D2D1::ColorF(1,1,1);dirty=true;}
     void ciRestoreAppearance(){dockRadius=-1;coloreAuto=true;dirty=true;}
+    bool ciGroupClick(HWND first,HWND second){
+        Voce fixture;fixture.avvio=L"group-click-fixture";fixture.finestre={first,second};
+        voci.push_back(std::move(fixture));const int index=int(voci.size()-1);
+        clic(index);
+        const bool opened=currentPreview().aperta()&&currentPreview().icona()==index&&currentPreview().ciSourceCount()==2;
+        const bool untouched=!IsIconic(first)&&!IsIconic(second);
+        currentPreview().chiudi();voci.pop_back();return opened&&untouched;
+    }
 #endif
     // riduzione a icona col genio di FluidWin (clic sull'icona dell'app gia' in primo piano); false = non possibile
     bool (*riduci)(HWND) = nullptr;
@@ -4033,6 +4041,13 @@ private:
             ShellExecuteW(nullptr, L"open", daAprire(v).c_str(), argomentiDaAprire(v), nullptr, SW_SHOWNORMAL);
             v.rimbalzoT0 = ultimoT;   // rimbalza finche' l'app non si apre
             appDaAggiornare = true;
+            return;
+        }
+        // A group click is a choice, never an implicit cycle/minimize action.
+        // Explicit click works even when delayed hover previews are disabled.
+        if(std::count_if(v.finestre.begin(),v.finestre.end(),[](HWND h){return IsWindow(h)!=FALSE;})>1){
+            apriAnteprime(i);
+            if(!antTimer){SetTimer(icone,TIMER_ANTEPRIME,80,nullptr);antTimer=true;}
             return;
         }
         // app gia' in primo piano: un altro clic la riduce a icona (col genio, come col pulsante "_")

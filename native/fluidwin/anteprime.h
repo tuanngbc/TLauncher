@@ -27,6 +27,9 @@ public:
     std::function<void(HWND)> chiudiFinestra;   // clic sulla "x": la chiude (con l'animazione di chiusura)
 
     bool aperta() const { return mostrata && !chiudendo; }
+#ifdef TLAUNCHER_NATIVE_CI
+    int ciSourceCount()const{return n;}
+#endif
     bool mouseSopra() const { for (const auto& s : schede) if (s->dentro) return true; return false; }
     int icona() const { return iconaDi; }        // indice dell'icona del dock per cui sono aperte (-1 nessuna)
 

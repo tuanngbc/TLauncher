@@ -51,6 +51,15 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
     SetForegroundWindow(source);const POINT away{(monitor.rcMonitor.left+monitor.rcMonitor.right)/2,(monitor.rcMonitor.top+monitor.rcMonitor.bottom)/2};SetCursorPos(away.x,away.y);
     auto pump=[&](int milliseconds){ULONGLONG until=GetTickCount64()+milliseconds;do{ciPump(8);gDock.ciBorder();if(gDock.serveFotogramma())gDock.disegna(vetro::secondi(),false);}while(GetTickCount64()<until);};
     auto await=[&](auto condition){const ULONGLONG until=GetTickCount64()+6000;do{pump(20);if(condition())return true;}while(GetTickCount64()<until);return false;};
+    {
+        HWND second=CreateWindowW(L"STATIC",L"Second browser window fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,360,220,300,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!second)return 220;
+        SetForegroundWindow(source);pump(50);
+        const bool opened=gDock.ciGroupClick(source,second);pump(300);
+        if(!opened){DestroyWindow(second);return 220;}
+        DestroyWindow(second);pump(350);
+        report<<"DOCK_GROUP_CLICK_OPENS_TWO_WINDOW_CHOOSER_WITHOUT_MINIMIZING=PASS\n";
+    }
     for(int edge=0;edge<4;++edge){
         ShowWindow(source, SW_RESTORE);
         SetWindowPos(source,nullptr,monitor.rcMonitor.left+140,monitor.rcMonitor.top+140,200,130,SWP_NOZORDER);
