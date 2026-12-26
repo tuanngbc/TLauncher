@@ -150,6 +150,13 @@ inline bool setDefault(bool value,const std::wstring& classes=L"Software\\Classe
     const auto backup=settings()+L"\\DefaultBackup";const auto verb=L"TDesk.FileManager";
     const auto expected=command();const auto previousCommand=appcatalog::read(backup,L"Command");
     if(value&&isDefault(classes)){
+        // A portable upgrade changes the EXE path. Retarget only associations
+        // this same profile still owns; preserve their original rollback values.
+        if(previousCommand!=expected){
+            if(previousCommand.empty()||appcatalog::read(backup,L"Classes")!=classes)return false;
+            for(auto kind:{L"Directory",L"Folder"})if(rawDefault(classes+L"\\"+kind+L"\\shell\\"+verb+L"\\command")!=previousCommand)return false;
+            return setDefault(false,classes)&&setDefault(true,classes);
+        }
         const bool ok=previousCommand==expected&&setDirectOpen(true,classes,expected);
         if(ok)defaultShortcut=true;return ok;
     }

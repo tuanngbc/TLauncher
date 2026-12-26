@@ -24,6 +24,12 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 static OUTPUT: OnceLock<PathBuf> = OnceLock::new();
+fn diagnostic(text: &str) {
+    use std::io::Write;
+    if let Some(path)=std::env::var_os("TDESK_CAPTURE_DIAGNOSTIC") {
+        if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(path) {let _=writeln!(file,"pid={} {text}",std::process::id());}
+    }
+}
 
 // Same two execution modes as the native host. An explicit but invalid TEST
 // identity must never fall through to the production profile.
@@ -49,6 +55,7 @@ fn main() {
     let args: Vec<_> = std::env::args_os().collect();
     let Some(mode) = args.get(1).and_then(|s| s.to_str()).filter(|s| matches!(*s, "capture" | "record")) else { return };
     let root = lock::data_dir();
+    diagnostic(&format!("mode={mode} valid_root={} trial={:?} local={:?}",root.is_absolute(),std::env::var_os("TLAUNCHER_NATIVE_TRIAL_DIR"),std::env::var_os("LOCALAPPDATA")));
     if !root.is_absolute() { message("TDesk capture profile is invalid. Start capture from a valid TDesk session."); return }
     let output = args.get(4).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir()).unwrap_or_else(|| root.join("captures"));
     let _ = OUTPUT.set(output);
@@ -61,6 +68,7 @@ fn main() {
         if GetLastError() == ERROR_ALREADY_EXISTS { CloseHandle(mutex); return }
         windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let initialized = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).is_ok();
+        diagnostic("opening actual selector");
         let result = if mode == "capture" {
             screen::select(false).and_then(|selection| match selection {
                 Some((image, rect)) => editor::run(editor::Document::new(screen::crop(&image, rect)), false),
@@ -74,6 +82,7 @@ fn main() {
                 None => Ok(()),
             })
         };
+        diagnostic(&format!("selector result={result:?}"));
         if let Err(error) = result { message(&error); }
         if initialized { windows::Win32::System::Com::CoUninitialize(); }
         CloseHandle(mutex);

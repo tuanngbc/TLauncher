@@ -18,7 +18,8 @@ $trial=Join-Path $base 'tlauncher-native-trial-capture-runtime'
 $local=Join-Path $base 'local'
 New-Item -ItemType Directory -Path $trial,(Join-Path $local 'TDesk\Profile') -Force|Out-Null
 [IO.File]::WriteAllText((Join-Path $trial '.tlauncher-native-trial'),"tlauncher-native isolated profile v1`n",[Text.UTF8Encoding]::new($false))
-$oldTrial=$env:TLAUNCHER_NATIVE_TRIAL_DIR;$oldLocal=$env:LOCALAPPDATA
+$oldTrial=$env:TLAUNCHER_NATIVE_TRIAL_DIR;$oldLocal=$env:LOCALAPPDATA;$oldDiagnostic=$env:TDESK_CAPTURE_DIAGNOSTIC
+$env:TDESK_CAPTURE_DIAGNOSTIC=Join-Path $Evidence 'capture-helper-diagnostic.txt'
 $hostProcess=$null;$children=[Collections.Generic.List[object]]::new();$results=[Collections.Generic.List[string]]::new()
 function Wait-Selector([object]$ExpectedProcess){
  $until=[DateTime]::UtcNow.AddSeconds(25)
@@ -36,6 +37,7 @@ function Wait-Selector([object]$ExpectedProcess){
   if($ExpectedProcess -and $ExpectedProcess.HasExited){throw "Capture exited before showing its selector: $($ExpectedProcess.ExitCode)"}
   Start-Sleep -Milliseconds 100
  }while([DateTime]::UtcNow -lt $until)
+ if(Test-Path $env:TDESK_CAPTURE_DIAGNOSTIC){Get-Content $env:TDESK_CAPTURE_DIAGNOSTIC|Write-Host}
  throw 'Actual capture selector did not appear'
 }
 try {
@@ -45,6 +47,7 @@ try {
    $p=Start-Process -FilePath $helper -ArgumentList "$mode 30 silent" -PassThru
    $children.Add($p);Wait-Selector $p
    $results.Add("CAPTURE_ACTUAL_SELECTOR_$($isolated.ToString().ToUpperInvariant())_${mode}=PASS")
+   $results|Set-Content (Join-Path $Evidence 'capture-runtime.txt') -Encoding UTF8
   }
  }
  $env:LOCALAPPDATA=$oldLocal;$env:TLAUNCHER_NATIVE_TRIAL_DIR=$trial
@@ -58,6 +61,6 @@ try {
  if(!$quit.WaitForExit(10000) -or !$hostProcess.WaitForExit(20000)){throw 'Native host did not exit gracefully'}
  $results|Set-Content (Join-Path $Evidence 'capture-runtime.txt') -Encoding UTF8
 }finally{
- $env:TLAUNCHER_NATIVE_TRIAL_DIR=$oldTrial;$env:LOCALAPPDATA=$oldLocal
+ $env:TLAUNCHER_NATIVE_TRIAL_DIR=$oldTrial;$env:LOCALAPPDATA=$oldLocal;$env:TDESK_CAPTURE_DIAGNOSTIC=$oldDiagnostic
  foreach($p in @($children.ToArray())+@($hostProcess)){if($p -and !$p.HasExited){$null=$p.CloseMainWindow();if(!$p.WaitForExit(3000)){Stop-Process -Id $p.Id -Force}}}
 }

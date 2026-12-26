@@ -4884,6 +4884,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // (dopo un riavvio continua quello di prima)
     if (vuoleLog) { const std::wstring tmp = cartellaTemp(), p = tmp + L"tlauncher-native.log"; if (!tmp.empty()) gLog = _wfopen(p.c_str(), riavviato ? L"a" : L"w"); }
     if (riavviato) logf("FluidWin riavviato");
+    if(!tlauncher::trial()&&filemanager::enabled()&&filemanager::isDefault()&&!filemanager::setDefault(true))
+        logf("file manager: existing default could not be safely retargeted");
 
     // recupero da un'eventuale chiusura anomala precedente. Con il limite di 3 s per finestra, come nel guardiano: un
     // guardiano vecchio aspetta questo ripristino senza scadenza (vedi guardiano), quindi non deve poter restare appeso

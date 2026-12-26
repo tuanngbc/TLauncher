@@ -74,9 +74,11 @@ pub fn select_with_image(record:bool, initial:Option<RgbaImage>)->Result<Option<
     let origin=virtual_area();let image=initial.unwrap_or(Grab::new(origin)?.image()?);
     PICK.with(|c|*c.borrow_mut()=Some(Selection{image,origin,start:None,area:Area::default(),painted:Area::default(),result:None,record}));
     unsafe{
-        let cls=wide("TLauncherCaptureSelection");let mut wc:WNDCLASSW=std::mem::zeroed();wc.lpfnWndProc=Some(proc);wc.lpszClassName=cls.as_ptr();wc.hCursor=LoadCursorW(std::ptr::null_mut(),IDC_CROSS);RegisterClassW(&wc);
-        let hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW,cls.as_ptr(),wide(if record{"TLauncher — Chọn vùng quay"}else{"TLauncher — Chọn vùng chụp"}).as_ptr(),WS_POPUP,origin.x,origin.y,origin.w,origin.h,std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null());
-        if hwnd.is_null(){PICK.with(|c|c.borrow_mut().take());return Err("Không mở được khung chọn vùng".into());}
+        let instance=windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        let cls=wide("TLauncherCaptureSelection");let mut wc:WNDCLASSW=std::mem::zeroed();wc.hInstance=instance;wc.lpfnWndProc=Some(proc);wc.lpszClassName=cls.as_ptr();wc.hCursor=LoadCursorW(std::ptr::null_mut(),IDC_CROSS);
+        if RegisterClassW(&wc)==0&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS {PICK.with(|c|c.borrow_mut().take());return Err(format!("Register capture selector: Win32 {}",GetLastError()));}
+        let hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW,cls.as_ptr(),wide(if record{"TDesk — Chọn vùng quay"}else{"TDesk — Chọn vùng chụp"}).as_ptr(),WS_POPUP,origin.x,origin.y,origin.w,origin.h,std::ptr::null_mut(),std::ptr::null_mut(),instance,std::ptr::null());
+        if hwnd.is_null(){let error=GetLastError();PICK.with(|c|c.borrow_mut().take());return Err(format!("Không mở được khung chọn vùng: Win32 {error}"));}
         ShowWindow(hwnd,SW_SHOW);SetForegroundWindow(hwnd);super::loop_messages();
     }
     Ok(PICK.with(|c|c.borrow_mut().take()).and_then(|s|s.result.map(|mut r|{if record{r.x+=s.origin.x;r.y+=s.origin.y;}(s.image,r)})))
