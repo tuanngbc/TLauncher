@@ -411,6 +411,7 @@ inline constexpr const wchar_t* RIGHE[][7] = {
     {L"Peek size", L"Peek size", L"Peek size", L"Peek size", L"Peek size", L"Peek size", L"Kích thước xem trước"},
     {L"New window", L"New window", L"New window", L"New window", L"New window", L"New window", L"Cửa sổ mới"},
     {L"Rename", L"Rename", L"Rename", L"Rename", L"Rename", L"Rename", L"Đổi tên"},
+    {L"Windows context menu", L"Windows context menu", L"Windows context menu", L"Windows context menu", L"Windows context menu", L"Windows context menu", L"Menu ngữ cảnh Windows"},
     {L"Change icon", L"Change icon", L"Change icon", L"Change icon", L"Change icon", L"Change icon", L"Đổi biểu tượng"},
     {L"Restore default icon", L"Restore default icon", L"Restore default icon", L"Restore default icon", L"Restore default icon", L"Restore default icon", L"Khôi phục biểu tượng gốc"},
     {L"Remove from favorites", L"Remove from favorites", L"Remove from favorites", L"Remove from favorites", L"Remove from favorites", L"Remove from favorites", L"Bỏ khỏi mục yêu thích"},

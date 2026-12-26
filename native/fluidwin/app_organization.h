@@ -140,4 +140,16 @@ inline std::wstring choose(HWND owner,bool image) {
     std::wstring filter=testi::t(image?L"Immagini":L"Applicazioni",image?L"Images":L"Applications");filter.push_back(0);filter+=image?L"*.ico;*.png;*.jpg;*.bmp":L"*.exe;*.lnk";filter.push_back(0);filter.push_back(0);o.lpstrFilter=filter.c_str();
     return GetOpenFileNameW(&o)?std::wstring(file):std::wstring();
 }
+// Both Dock and the app catalog own a copy; never rewrite the user's shortcut.
+inline bool importIcon(const std::wstring& command,const std::wstring& file) {
+    std::error_code ec;
+    if(!appicons::customImage(file)||!std::filesystem::is_regular_file(file,ec)||ec)return false;
+    const auto bytes=std::filesystem::file_size(file,ec);
+    if(ec||!bytes||bytes>16*1024*1024)return false;
+    auto dir=std::filesystem::path(tlauncher::profile())/L"assets"/L"app-icons";
+    std::filesystem::create_directories(dir,ec);if(ec)return false;
+    auto target=dir/(std::filesystem::path(key(command)).filename().wstring()+L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(GetCurrentThreadId())+std::filesystem::path(file).extension().wstring());
+    if(!std::filesystem::copy_file(file,target,std::filesystem::copy_options::none,ec)||ec)return false;
+    auto meta=get(command);meta.icon=target.wstring();save(command,meta);return true;
+}
 } // namespace appcatalog

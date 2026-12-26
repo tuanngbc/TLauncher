@@ -6,6 +6,9 @@ namespace testi {
 inline const wchar_t* chinese(const wchar_t* english) {
     if(!english||!*english)return english;
     static const std::unordered_map<std::wstring_view,const wchar_t*> entries{
+    {L"Windows context menu",L"Windows 右键菜单"},
+    {L"Change icon",L"更换图标"},
+    {L"Restore default icon",L"恢复默认图标"},
     {L" cursors",L" 个指针"},
     {L" cursors)",L" 个指针）"},
     {L" decrease; ",L" 减少； "},

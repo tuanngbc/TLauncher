@@ -23,7 +23,7 @@ inline std::unordered_map<std::wstring,std::wstring> aliases;
 inline std::unordered_map<std::wstring,ULONGLONG> failures;
 inline bool customImage(const std::wstring& source){auto ext=std::filesystem::path(source).extension().wstring();for(auto&c:ext)c=(wchar_t)towlower(c);return ext==L".png"||ext==L".jpg"||ext==L".jpeg"||ext==L".bmp"||ext==L".ico";}
 inline std::wstring requestKey(const std::wstring& source,int size){
-    std::wstring k=source;for(auto& c:k)c=(wchar_t)towlower(c);return std::wstring(customImage(source)?L"custom-optical-v3|":normalizationVersion)+k+L"|"+std::to_wstring(size);
+    std::wstring k=source;for(auto& c:k)c=(wchar_t)towlower(c);return std::wstring(customImage(source)?L"custom-optical-v4|":normalizationVersion)+k+L"|"+std::to_wstring(size);
 }
 inline bool canRequest(const std::wstring& source,int size){
     std::lock_guard<std::mutex> lock(mutex);auto i=failures.find(requestKey(source,size));
@@ -37,7 +37,7 @@ inline std::wstring key(const std::wstring& source,int size) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if(GetFileAttributesExW(source.c_str(),GetFileExInfoStandard,&a))
         s+=L"|"+std::to_wstring(a.ftLastWriteTime.dwHighDateTime)+L":"+std::to_wstring(a.ftLastWriteTime.dwLowDateTime)+L":"+std::to_wstring(a.nFileSizeLow);
-    return std::wstring(customImage(source)?L"custom-optical-v3|":normalizationVersion)+s+L"|"+std::to_wstring(size);
+    return std::wstring(customImage(source)?L"custom-optical-v4|":normalizationVersion)+s+L"|"+std::to_wstring(size);
 }
 inline uint64_t hash(const void* data,size_t n) {
     uint64_t h=14695981039346656037ull;auto b=(const unsigned char*)data;
@@ -66,7 +66,20 @@ inline bool decodeImage(const std::wstring& source,int size,int& w,int& h,std::v
     IWICImagingFactory* factory=nullptr;IWICBitmapDecoder* decoder=nullptr;IWICBitmapFrameDecode* frame=nullptr;IWICBitmapScaler* scaler=nullptr;IWICFormatConverter* converter=nullptr;
     HRESULT hr=CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
     if(SUCCEEDED(hr))hr=factory->CreateDecoderFromFilename(source.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder);
-    if(SUCCEEDED(hr))hr=decoder->GetFrame(0,&frame);UINT width=0,height=0;if(SUCCEEDED(hr))hr=frame->GetSize(&width,&height);
+    // ICO frame zero is frequently 16px even when a 256px representation exists.
+    UINT count=0,best=0;uint64_t bestScore=UINT64_MAX;
+    if(SUCCEEDED(hr))hr=decoder->GetFrameCount(&count);
+    for(UINT i=0;SUCCEEDED(hr)&&i<std::min(count,256u);++i){
+        IWICBitmapFrameDecode* candidate=nullptr;UINT cw=0,ch=0;
+        if(SUCCEEDED(decoder->GetFrame(i,&candidate))){
+            if(SUCCEEDED(candidate->GetSize(&cw,&ch))&&cw&&ch){
+                const UINT edge=std::min(cw,ch);
+                const uint64_t score=edge>=UINT(size)?uint64_t(edge-size):uint64_t(1)<<32|uint64_t(UINT(size)-edge);
+                if(score<bestScore){bestScore=score;best=i;}
+            }candidate->Release();
+        }
+    }
+    if(SUCCEEDED(hr))hr=decoder->GetFrame(best,&frame);UINT width=0,height=0;if(SUCCEEDED(hr))hr=frame->GetSize(&width,&height);
     if(!width||!height||uint64_t(width)*height>64*1024*1024)hr=E_FAIL;
     if(SUCCEEDED(hr)){const double limit=std::max(size,1024);const double scale=std::min({1.,limit/width,limit/height});w=std::max(1,int(width*scale));h=std::max(1,int(height*scale));hr=factory->CreateBitmapScaler(&scaler);}
     if(SUCCEEDED(hr))hr=scaler->Initialize(frame,w,h,WICBitmapInterpolationModeFant);

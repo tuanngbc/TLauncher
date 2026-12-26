@@ -120,6 +120,53 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
 }
 static int phase3Contracts(std::ostream& report,const std::filesystem::path& evidence) {
     if(int result=phase3ShortcutContracts(report))return result;
+    {
+        // Actual multi-resolution ICO: the red 16px frame precedes a green 128px
+        // frame. Selecting frame zero would pass a size test but use wrong art.
+        std::vector<BYTE> bytes;
+        auto u16=[&](UINT n){bytes.push_back(BYTE(n));bytes.push_back(BYTE(n>>8));};
+        auto u32=[&](UINT n){u16(n);u16(n>>16);};
+        auto length=[](UINT edge){return 40+edge*edge*4+((edge+31)/32)*4*edge;};
+        u16(0);u16(1);u16(2);UINT offset=6+2*16;
+        for(UINT edge:{16u,128u}){
+            bytes.push_back(BYTE(edge));bytes.push_back(BYTE(edge));u16(0);u16(1);u16(32);u32(length(edge));u32(offset);offset+=length(edge);
+        }
+        for(UINT edge:{16u,128u}){
+            u32(40);u32(edge);u32(edge*2);u16(1);u16(32);u32(0);u32(edge*edge*4);
+            u32(0);u32(0);u32(0);u32(0);
+            for(UINT i=0;i<edge*edge;++i)u32(edge==16?0xffff0000:0xff00ff00);
+            bytes.resize(bytes.size()+((edge+31)/32)*4*edge,0);
+        }
+        const auto ico=std::filesystem::absolute(evidence/L"dock-multiframe-icon.ico");
+        {std::ofstream out(ico,std::ios::binary);out.write((char*)bytes.data(),bytes.size());if(!out)return 215;}
+        int width=0,height=0;std::vector<UINT> pixels;
+        if(!appicons::decodeImage(ico.wstring(),96,width,height,pixels)||width!=128||height!=128||pixels[64*128+64]!=0xff00ff00)return 215;
+        if(!appicons::decodeImage(ico.wstring(),16,width,height,pixels)||width!=16||height!=16||pixels[8*16+8]!=0xffff0000)return 215;
+        const std::wstring pin=L"C:\\fixture\\dock-icon.lnk",exe=L"C:\\fixture\\dock-icon.exe";
+        appcatalog::bind(pin,L"exe:"+appcatalog::normalize(exe));
+        appcatalog::Metadata meta;meta.name=L"Keep name";meta.folder=L"Keep folder";meta.favorite=true;
+        appcatalog::save(pin,meta);
+        if(!appcatalog::importIcon(pin,ico.wstring()))return 216;
+        const auto custom=appcatalog::get(exe);
+        if(custom.icon==ico.wstring()||custom.icon.empty()||custom.name!=meta.name||custom.folder!=meta.folder||!custom.favorite)return 216;
+        std::shared_ptr<const appicons::Pixels> shared;
+        auto unused=[](const std::wstring&,int,int&,int&,std::vector<UINT>&){return false;};
+        pixels.clear();
+        if(!appicons::load(custom.icon,256,width,height,pixels,unused,&shared)||!pixels.empty()||!shared||shared->bgra[128*256+128]!=0xff00ff00)return 217;
+        if(appicons::peek(custom.icon,256)!=shared)return 217;
+        for(UINT p:shared->bgra){const UINT a=p>>24;if((p&255)>a||((p>>8)&255)>a||((p>>16)&255)>a)return 217;}
+        auto restored=custom;restored.icon.clear();appcatalog::save(pin,restored);
+        if(!appcatalog::get(exe).icon.empty()||appcatalog::get(exe).name!=meta.name)return 218;
+        IShellItem* item=nullptr;IContextMenu* context=nullptr;HMENU popup=CreatePopupMenu();
+        bool queried=false;
+        if(SUCCEEDED(SHCreateItemFromParsingName(ico.c_str(),nullptr,IID_PPV_ARGS(&item)))){
+            if(SUCCEEDED(item->BindToHandler(nullptr,BHID_SFUIObject,IID_PPV_ARGS(&context))))
+                queried=SUCCEEDED(context->QueryContextMenu(popup,0,0x4000,0x6fff,CMF_NORMAL))&&GetMenuItemCount(popup)>0;
+        }
+        if(context)context->Release();if(item)item->Release();if(popup)DestroyMenu(popup);
+        if(!queried)return 219;
+        report<<"DOCK_ICO_BEST_FRAME_ACTUAL_ARTWORK=PASS\nDOCK_CUSTOM_ICON_OWNED_COPY_ALIAS_AND_RESET=PASS\nICON_SHARED_DELIVERY_WITHOUT_PIXEL_COPY=PASS\nDOCK_SHELL_CONTEXT_QUERY_REAL_FILE=PASS\n";
+    }
     {stage::Manager stage;if(!stage.ciNavigationGeometry())return 209;}
     report<<"STAGE_NAVIGATION_HIT_TARGETS_FLAT_AND_PERSPECTIVE=PASS\n";
     {

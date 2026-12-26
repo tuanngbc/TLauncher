@@ -21,7 +21,7 @@ inline DWORD WINAPI Motore::threadIcone(LPVOID p) {
             LeaveCriticalSection(&m->csIcone);
             if (!c) break;
             IconaPronta ip; ip.percorso = r.first; ip.lato = r.second;
-            ip.ok = appicons::load(r.first,r.second,ip.w,ip.h,ip.px,[](const std::wstring& path,int size,int& w,int& h,std::vector<UINT>& px){return pixelIcona(path,size,w,h,px);});
+            ip.ok = appicons::load(r.first,r.second,ip.w,ip.h,ip.px,[](const std::wstring& path,int size,int& w,int& h,std::vector<UINT>& px){return pixelIcona(path,size,w,h,px);},&ip.shared);
             EnterCriticalSection(&m->csIcone); m->iconePronte.push_back(std::move(ip)); LeaveCriticalSection(&m->csIcone);
             PostMessageW(m->backendHwnd, WM_ICONA_PRONTA, 0, 0);
         }
@@ -57,11 +57,17 @@ inline auto Motore::inSottofondo(std::function<void()> fai, std::function<void()
 
 inline auto Motore::chiediIcona(const std::wstring& percorso, int lato) -> void {
     if (percorso.empty() || !appicons::canRequest(percorso,lato) || !iconeChieste.insert(chiaveIcona(percorso, lato)).second) return;
+    auto cached=appicons::peek(percorso,lato);
     if (!csIconeOk) {
         InitializeCriticalSection(&csIcone); csIconeOk = true;
         eventoIcone = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         threadIconeH = CreateThread(nullptr, 0, threadIcone, this, 0, nullptr);
         if (threadIconeH) SetThreadPriority(threadIconeH, THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    if(cached){
+        IconaPronta ready;ready.percorso=percorso;ready.lato=lato;ready.w=cached->w;ready.h=cached->h;ready.ok=true;ready.shared=std::move(cached);
+        EnterCriticalSection(&csIcone);iconePronte.push_back(std::move(ready));LeaveCriticalSection(&csIcone);
+        ++iconeAttese;PostMessageW(backendHwnd,WM_ICONA_PRONTA,0,0);return;
     }
     EnterCriticalSection(&csIcone); iconeDaFare.push_back({percorso, lato}); LeaveCriticalSection(&csIcone);
     iconeAttese++;
@@ -94,7 +100,7 @@ inline auto Motore::raccogliIcone() -> bool {
     EnterCriticalSection(&csIcone); arrivate.swap(iconePronte); LeaveCriticalSection(&csIcone);
     for (auto& ip : arrivate) {
         iconeAttese--;
-        ID2D1Bitmap1* b = ip.ok ? bitmapDaPixel(ip.w, ip.h, ip.px) : nullptr;
+        ID2D1Bitmap1* b = ip.ok ? bitmapDaPixel(ip.w, ip.h, ip.shared?ip.shared->bgra:ip.px) : nullptr;
         bool presa = false;
         if (ip.lato == 256) {          // dock
             if(b&&!startSource.empty()&&ip.percorso==startSource){
@@ -102,16 +108,16 @@ inline auto Motore::raccogliIcone() -> bool {
                     v.icona=b;v.iconSource=startSource;b->AddRef();dirty=true;break;
                 }
             }
-            for (auto& v : voci) if (!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_CONTROLLO && sorgenteIcona(v) == ip.percorso) { v.icona = b;v.iconSource=ip.percorso; presa = true; dirty = true; break; }
+            for (auto& v : voci) if (b&&!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_CONTROLLO && sorgenteIcona(v) == ip.percorso) { v.icona = b;b->AddRef();v.iconSource=ip.percorso;dirty = true; }
             // (si potra' richiedere: l'app puo' chiudersi e riaprirsi; se e' fallita si riprova al prossimo aggiornamento)
             iconeChieste.erase(chiaveIcona(ip.percorso, ip.lato));
         } else if (ip.lato == 128) {   // app in background (se non c'e', la piccola foto salvata da Windows)
             if (!b) b = (ID2D1Bitmap1*)fotoIconaSfondo(ip.percorso);
-            cacheIcone[ip.percorso] = b; presa = b != nullptr;
+            auto& cached=cacheIcone[ip.percorso];if(cached)cached->Release();cached=b;presa=b!=nullptr;
             for (auto& a : appSfondo) if (a.exe == ip.percorso) a.icona = b;
             pDirty = true; altra.pDirty = true;
         } else if (ip.lato == 96) {    // launcher
-            for (auto& a : tutteApp) if (appcatalog::iconSource(a.avvio) == ip.percorso && !a.icona) { a.icona = b;a.iconSource=ip.percorso; presa = true; lDirty = true; break; }
+            for (auto& a : tutteApp) if (b&&appcatalog::iconSource(a.avvio) == ip.percorso && !a.icona) { a.icona = b;b->AddRef();a.iconSource=ip.percorso;lDirty = true; }
             iconeChieste.erase(chiaveIcona(ip.percorso,ip.lato));
         } else if (ip.lato == 48) {    // file e cartelle del launcher (anche "nessuna": non si richiede a ogni ricerca)
             auto& v = iconeFile[ip.percorso];
@@ -671,11 +677,7 @@ inline auto Motore::menuApp(int i, POINT pt, HWND owner) -> void {
             auto m=meta;
             if(cmd==0x7F01||cmd==0x7F02||cmd==0x7F03)ShellExecuteW(ui,cmd==0x7F03?L"runas":L"open",a.avvio.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
             if(cmd==0x7F04){auto name=a.nome;if(appcatalog::prompt(ui,testi::t(L"Rinomina",L"Rename"),name)&&!name.empty())m.name=name;}
-            if(cmd==0x7F05){auto file=appcatalog::choose(ui,true);if(!file.empty()){
-                std::error_code ec;auto dest=std::filesystem::path(tlauncher::profile())/L"assets"/L"app-icons";std::filesystem::create_directories(dest,ec);
-                dest/=std::filesystem::path(appcatalog::key(a.avvio)).filename().wstring()+L"-"+std::to_wstring(GetTickCount64())+std::filesystem::path(file).extension().wstring();
-                std::filesystem::copy_file(file,dest,std::filesystem::copy_options::overwrite_existing,ec);if(!ec)m.icon=dest.wstring();
-            }}
+            if(cmd==0x7F05){auto file=appcatalog::choose(ui,true);if(!file.empty()&&appcatalog::importIcon(a.avvio,file))m=appcatalog::get(a.avvio);}
             if(cmd==0x7F06)m.icon.clear();
             if(cmd==0x7F07)m.favorite=!m.favorite;
             if(cmd==0x7F08)m.hidden=!m.hidden;
@@ -683,7 +685,7 @@ inline auto Motore::menuApp(int i, POINT pt, HWND owner) -> void {
             if(cmd==0x7F0A){m.manual=false;m.hidden=true;}
             appcatalog::save(a.avvio,m);
             if(cmd==0x7F05||cmd==0x7F06)for(auto& existing:tutteApp)if(existing.avvio==a.avvio){if(existing.icona)existing.icona->Release();existing.icona=nullptr;existing.provata=false;}
-            catalogChanged();
+            catalogChanged();appDaAggiornare=true;dirty=true;invalidatePresentations();
         } else if (cmd > 0&&cm) {
             CMINVOKECOMMANDINFOEX ci{}; ci.cbSize = sizeof(ci); ci.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
             ci.hwnd = ui; ci.lpVerb = MAKEINTRESOURCEA(cmd - 1); ci.lpVerbW = MAKEINTRESOURCEW(cmd - 1);

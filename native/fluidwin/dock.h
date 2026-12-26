@@ -2384,10 +2384,10 @@ private:
                 }
                 const float inset=dd*(1-startScale/100.f)*.5f;
                 const D2D1_RECT_F artwork{r.left+inset,r.top+inset,r.right-inset,r.bottom-inset};
-                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,D2D1_INTERPOLATION_MODE_LINEAR);
+                if(v.icona)dc->DrawBitmap(v.icona,artwork,alfa,D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR);
                 else disegnaIconaApp(artwork,alfa,scuro);
             }
-            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, D2D1_INTERPOLATION_MODE_LINEAR);
+            else if (v.icona) dc->DrawBitmap(v.icona, r, alfa, D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR);
             else if (v.avvio == AVVIO_CONTROLLO) disegnaIconaControllo(r, alfa, scuro);
             else if (v.avvio == AVVIO_CESTINO) disegnaIconaCestino(r, alfa, scuro, dropSopra == (int)i);
             else {
@@ -3757,7 +3757,7 @@ private:
     // (64); la richiesta e' (percorso, lato). Quando una e' pronta il thread avvisa la finestra del dock, e
     // raccogliIcone la consegna a chi la aspetta
     static const UINT WM_ICONA_PRONTA = WM_APP + 30;
-    struct IconaPronta { std::wstring percorso; int lato = 0, w = 0, h = 0; std::vector<UINT> px; bool ok = false; };
+    struct IconaPronta { std::wstring percorso; int lato = 0, w = 0, h = 0; std::vector<UINT> px; std::shared_ptr<const appicons::Pixels> shared; bool ok = false; };
     CRITICAL_SECTION csIcone{}; bool csIconeOk = false;
     std::vector<IconaPronta> iconePronte;
     std::deque<std::pair<std::wstring, int>> iconeDaFare;
@@ -4411,6 +4411,8 @@ private:
         voci.push_back(menu::voce(testi::t(L"Apri nuova finestra", L"Open new window"), 1));
         if (!store || exeVero) voci.push_back(menu::voce(testi::t(L"Esegui come amministratore", L"Run as administrator"), 3));
         if (exeVero) voci.push_back(menu::voce(testi::t(L"Apri percorso file", L"Open file location"), 4));
+        voci.push_back(menu::voce(testi::t(L"Cambia icona",L"Change icon"),8));
+        if(!appcatalog::get(v.avvio).icon.empty())voci.push_back(menu::voce(testi::t(L"Ripristina icona",L"Restore default icon"),9));
         if (collegamento) { voci.push_back(menu::separatore()); voci.push_back(menu::voce(testi::t(L"Rimuovi dal dock", L"Remove from dock"), 5)); }
         else if (!v.fissata) {
             voci.push_back(menu::separatore());
@@ -4428,7 +4430,31 @@ private:
         for (HWND h : v.finestre) { DWORD p = 0; GetWindowThreadProcessId(h, &p); pidPrima.push_back(p); }
         auto stessa = [&](size_t k) { DWORD p = 0; return IsWindow(v.finestre[k]) && GetWindowThreadProcessId(v.finestre[k], &p) && p == pidPrima[k]; };
         // sopra il dock, centrato sull'icona (il punto e' quello del clic)
-        const int s = (int)menu::mostra(voci, puntoMenu(pt), icone, lato == 0);
+        // Preserve the app's actual Shell extensions alongside Dock actions.
+        // Keep their command IDs separate from window and Jump List IDs.
+        IContextMenu* shell=nullptr;IShellItem* item=nullptr;HMENU shellPopup=CreatePopupMenu();
+        const auto shellSource=v.avvio.empty()?v.exe:v.avvio;
+        if(SUCCEEDED(SHCreateItemFromParsingName(shellSource.c_str(),nullptr,IID_PPV_ARGS(&item)))){
+            item->BindToHandler(nullptr,BHID_SFUIObject,IID_PPV_ARGS(&shell));item->Release();
+        }
+        if(shell&&shellPopup&&SUCCEEDED(shell->QueryContextMenu(shellPopup,0,0x4000,0x6fff,CMF_NORMAL))&&GetMenuItemCount(shellPopup)>0){
+            shell->QueryInterface(IID_PPV_ARGS(&menuShell2));shell->QueryInterface(IID_PPV_ARGS(&menuShell3));
+            auto entry=menu::voce(testi::t(L"Menu di Windows",L"Windows context menu"),0);entry.sotto=shellPopup;
+            voci.push_back(menu::separatore());voci.push_back(entry);
+        }
+        const int s = (int)menu::mostra(voci, puntoMenu(pt), icone, lato == 0,[this](HMENU submenu){
+            if(menuShell3){LRESULT result=0;menuShell3->HandleMenuMsg2(WM_INITMENUPOPUP,(WPARAM)submenu,0,&result);}
+            else if(menuShell2)menuShell2->HandleMenuMsg(WM_INITMENUPOPUP,(WPARAM)submenu,0);
+        });
+        if(menuShell3){menuShell3->Release();menuShell3=nullptr;}
+        if(menuShell2){menuShell2->Release();menuShell2=nullptr;}
+        if(s>=0x4000&&s<=0x6fff&&shell){
+            CMINVOKECOMMANDINFOEX invoke{};invoke.cbSize=sizeof(invoke);invoke.fMask=CMIC_MASK_UNICODE|CMIC_MASK_PTINVOKE;
+            invoke.hwnd=icone;invoke.lpVerb=MAKEINTRESOURCEA(s-0x4000);invoke.lpVerbW=MAKEINTRESOURCEW(s-0x4000);
+            invoke.nShow=SW_SHOWNORMAL;invoke.ptInvoke=pt;shell->InvokeCommand((CMINVOKECOMMANDINFO*)&invoke);
+        }
+        if(shellPopup)DestroyMenu(shellPopup);if(shell)shell->Release();
+        if(s>=0x4000&&s<=0x6fff){appDaAggiornare=true;dirty=true;return;}
         if (s >= 1000 && s - 1000 < (int)comandi.size()) {
             // come dalla barra di Windows; la finestra che ne nasce e' un lancio dell'app (rimbalzo, animazione d'apertura)
             segnaLancio(v);
@@ -4459,6 +4485,12 @@ private:
         else if (s == 5) { if(tlauncher::ownsDockPin(v.avvio))DeleteFileW(v.avvio.c_str()); appDaAggiornare = true; dirty = true; }   // come "Rimuovi dalla barra"
         else if (s == 6) aggiungiAlDock(v.nome, exeVero ? v.exe : L"", v.aumid, v.avvio);
         else if (s == 7) nascondiApp(v.exe, v.aumid, v.nome);
+        else if(s==8||s==9){
+            bool changed=false;
+            if(s==8){const auto file=appcatalog::choose(icone,true);if(!file.empty())changed=appcatalog::importIcon(v.avvio,file);}
+            else {auto meta=appcatalog::get(v.avvio);meta.icon.clear();appcatalog::save(v.avvio,meta);changed=true;}
+            if(changed){appDaAggiornare=true;dirty=true;catalogChanged();invalidatePresentations();}
+        }
         else if (s >= 100 && s - 100 < (int)elenco.size() && IsWindow(elenco[s - 100])) {
             const auto it = std::find(v.finestre.begin(), v.finestre.end(), elenco[s - 100]);
             if (it == v.finestre.end() || stessa((size_t)(it - v.finestre.begin()))) portaDavanti(elenco[s - 100]);
@@ -4752,6 +4784,13 @@ private:
         Motore* d = gIstanza();
         if (!d) return DefWindowProcW(h, m, w, l);
         switch (m) {
+            case WM_INITMENUPOPUP:
+            case WM_DRAWITEM:
+            case WM_MEASUREITEM:
+            case WM_MENUCHAR:
+                if(d->menuShell3){LRESULT result=0;if(SUCCEEDED(d->menuShell3->HandleMenuMsg2(m,w,l,&result)))return result;}
+                else if(d->menuShell2&&SUCCEEDED(d->menuShell2->HandleMenuMsg(m,w,l)))return m==WM_INITMENUPOPUP?0:TRUE;
+                break;
             case WM_MOUSEMOVE: {
                 d->diagMosse++;
                 if (!d->mouseDentro) { TRACKMOUSEEVENT tm{sizeof(tm), TME_LEAVE, h, 0}; TrackMouseEvent(&tm); }
