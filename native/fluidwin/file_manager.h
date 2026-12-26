@@ -35,7 +35,9 @@ inline bool open(const std::wstring& folder=L"",bool force=false){
     std::error_code ec;std::filesystem::create_directories(config,ec);if(ec)return false;
     const auto preferences=config/L"settings.toml";
     if(!std::filesystem::exists(preferences)){
-        std::ofstream prefs(preferences);prefs<<"dock_enabled = false\n";if(!prefs)return false;
+        // RustyFiles defaults to staying in its tray after its last window closes.
+        // This companion is deliberately a file browser, not another background shell.
+        std::ofstream prefs(preferences);prefs<<"dock_enabled = false\nrun_in_background = false\nbackground_offered = true\nhyperdrive_enabled = false\ncatch_explorer_windows = false\n";if(!prefs)return false;
     }
     std::map<std::wstring,std::wstring> env;
     if(auto block=GetEnvironmentStringsW()){
