@@ -148,6 +148,13 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         filemanager::setText(classes+L"\\Directory\\shell\\open\\command",L"",L"previous-folder-manager \"%1\"");
         filemanager::setText(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute",L"{PreviousDelegate}");
         if(!filemanager::setDefault(true,classes)||!filemanager::isDefault(classes)||!filemanager::setDefault(true,classes))return 222;
+        const auto oldCommand=L"\"C:\\old-portable\\TDesk.exe\" --file-manager \"%1\"";
+        appcatalog::write(filemanager::settings()+L"\\DefaultBackup",L"Command",oldCommand);
+        for(auto kind:{L"Directory",L"Folder"}){
+            filemanager::setText(classes+L"\\"+kind+L"\\shell\\TDesk.FileManager\\command",L"",oldCommand);
+            filemanager::setText(classes+L"\\"+kind+L"\\shell\\open\\command",L"",oldCommand);
+        }
+        if(!filemanager::setDefault(true,classes))return 225;
         if(filemanager::rawDefault(classes+L"\\Directory\\shell\\open\\command")!=filemanager::command()||!appcatalog::read(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute").empty())return 225;
         if(!filemanager::setDefault(false,classes)||filemanager::rawDefault(classes+L"\\Directory\\shell")!=L"PreviousDirectory"||!filemanager::rawDefault(classes+L"\\Folder\\shell").empty())return 222;
         if(filemanager::rawDefault(classes+L"\\Directory\\shell\\open\\command")!=L"previous-folder-manager \"%1\""||appcatalog::read(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute")!=L"{PreviousDelegate}")return 225;

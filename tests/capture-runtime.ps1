@@ -28,11 +28,16 @@ function Wait-Selector([object]$ExpectedProcess){
   $h=[CaptureRuntime]::Window('TLauncherCaptureSelection')
   if($h -ne [IntPtr]::Zero -and [CaptureRuntime]::IsWindowVisible($h)){
    [uint32]$childId=0;$null=[CaptureRuntime]::GetWindowThreadProcessId($h,[ref]$childId)
-   $p=Get-Process -Id $childId
+   $p=if($ExpectedProcess){$ExpectedProcess}else{Get-Process -Id $childId}
    if($ExpectedProcess -and $p.Id -ne $ExpectedProcess.Id){throw 'Unexpected selector process'}
+   if($p.Id -ne $childId){throw 'Selector HWND belongs to a different process'}
+   # Acquire a process handle before asking the window to exit. A Get-Process
+   # wrapper discovered by HWND can otherwise lose its exit status in the race.
+   $null=$p.Handle
    $children.Add($p)
    $null=[CaptureRuntime]::PostMessage($h,0x100,[IntPtr]0x1B,[IntPtr]::Zero)
-   if(!$p.WaitForExit(15000) -or $p.ExitCode -ne 0){throw 'Capture selector did not gracefully cancel'}
+   $exited=$p.WaitForExit(15000)
+   if(!$exited -or $p.ExitCode -ne 0){throw "Capture selector did not gracefully cancel: exited=$exited code=$($p.ExitCode) pid=$($p.Id)"}
    return
   }
   if($ExpectedProcess -and $ExpectedProcess.HasExited){throw "Capture exited before showing its selector: $($ExpectedProcess.ExitCode)"}
