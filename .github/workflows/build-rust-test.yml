@@ -167,6 +167,7 @@ jobs:
           cargo build --release --locked --bin TLauncherCapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item target/release/TLauncherCapture.exe native-build/
+          ./tests/capture-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
       - name: Cache pinned on-demand file manager download
         uses: actions/cache@v4
         with:
@@ -177,6 +178,7 @@ jobs:
         run: |
           ./tools/fetch-file-manager.ps1
           ./tests/file-manager-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
+          ./tests/file-manager-shell-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
       - name: Package immutable Native Base TEST
         shell: pwsh
         run: |

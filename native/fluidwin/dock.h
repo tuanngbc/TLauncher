@@ -736,7 +736,8 @@ public:
             if (!pChiusura) riadattaControllo();   // la batteria puo' comparire o sparire (ripresa dalla sospensione)
         }
         // poco dopo l'avvio si preparano icone ed elenco delle app dello Store: il primo pannello si apre subito
-        if (conteggioTimer == 6) leggiAppSfondo();
+        // Tray UI Automation is demand-driven by opening a tray/control panel.
+        // Do not enumerate every process and decode tray art at idle startup.
         if (conteggioTimer == 12 && tutteApp.empty()) leggiTutteApp();
         raccogliIcone();
         // rete di sicurezza: il pannello si chiude quando perde il fuoco anche se WM_ACTIVATE non arriva
@@ -4044,7 +4045,11 @@ private:
         Voce& v = voci[i];
         if (v.avvio == AVVIO_LAUNCHER) { apriLauncher(); return; }
         if (v.avvio == AVVIO_CONTROLLO) { apriCentro(P_CONTROLLO); return; }
-        if (v.avvio == AVVIO_PILA) { apriPila(v); return; }
+        if (v.avvio == AVVIO_PILA) {
+            if(GetAsyncKeyState(VK_SHIFT)&0x8000){apriPila(v);return;}
+            if(!filemanager::open(cartellaDownload()))ShellExecuteW(nullptr,L"open",cartellaDownload().c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            return;
+        }
         if (v.avvio == AVVIO_CESTINO) { ShellExecuteW(nullptr, L"open", L"shell:RecycleBinFolder", nullptr, nullptr, SW_SHOWNORMAL); return; }
         if(filemanager::enabled()&&minuscolo(std::filesystem::path(v.exe).filename().wstring())==L"explorer.exe"&&filemanager::open())return;
         if (v.finestre.empty()) {

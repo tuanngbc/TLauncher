@@ -16,7 +16,7 @@ mod desktop {
 }
 mod lock {
     pub fn data_dir() -> std::path::PathBuf {
-        std::env::var_os("TLAUNCHER_NATIVE_TRIAL_DIR").map(std::path::PathBuf::from).unwrap_or_default()
+        crate::capture_root(std::env::var_os("TLAUNCHER_NATIVE_TRIAL_DIR"),std::env::var_os("LOCALAPPDATA")).unwrap_or_default()
     }
 }
 use desktop::wide;
@@ -25,16 +25,36 @@ use std::sync::OnceLock;
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 static OUTPUT: OnceLock<PathBuf> = OnceLock::new();
 
+// Same two execution modes as the native host. An explicit but invalid TEST
+// identity must never fall through to the production profile.
+fn capture_root(trial: Option<std::ffi::OsString>, local: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    let isolated=trial.is_some();
+    let root=if let Some(path)=trial {PathBuf::from(path)} else {PathBuf::from(local?).join("TDesk").join("Profile")};
+    if !root.is_absolute() || !root.is_dir() || root.components().any(|c| matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)) {return None}
+    for parent in root.ancestors() {
+        let meta=std::fs::symlink_metadata(parent).ok()?;
+        if meta.file_attributes() & 0x400 != 0 {return None}
+    }
+    if isolated {
+        if !root.file_name()?.to_str()?.starts_with("tlauncher-native-trial-") {return None}
+        let marker=root.join(".tlauncher-native-trial");
+        if std::fs::symlink_metadata(&marker).ok()?.file_attributes() & 0x400 != 0 ||
+           std::fs::read(marker).ok()?.as_slice()!=b"tlauncher-native isolated profile v1\n" {return None}
+    }
+    Some(root)
+}
+
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
     let Some(mode) = args.get(1).and_then(|s| s.to_str()).filter(|s| matches!(*s, "capture" | "record")) else { return };
     let root = lock::data_dir();
-    if !root.is_absolute()
-        || !root.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("tlauncher-native-trial-"))
-        || !root.is_dir() { return }
+    if !root.is_absolute() { message("TDesk capture profile is invalid. Start capture from a valid TDesk session."); return }
     let output = args.get(4).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir()).unwrap_or_else(|| root.join("captures"));
     let _ = OUTPUT.set(output);
-    let name = wide(&format!("Local\\TLauncher.Native.Capture.{}.{}", root.file_name().unwrap().to_string_lossy(), mode));
+    let identity=if std::env::var_os("TLAUNCHER_NATIVE_TRIAL_DIR").is_some(){root.to_string_lossy().to_lowercase()}else{"production".into()};
+    let identity=identity.replace(['\\','/'],"|");
+    let name = wide(&format!("Local\\TDesk.Native.Capture.{identity}.{mode}"));
     unsafe {
         let mutex = windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if mutex.is_null() { return }
@@ -66,11 +86,32 @@ fn output_path(kind: &str, ext: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{kind}-{}-{}.{ext}", now.as_millis(), std::process::id())))
 }
 fn message(text: &str) {
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("TLauncher").as_ptr(), MB_OK | MB_ICONINFORMATION); }
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("TDesk").as_ptr(), MB_OK | MB_ICONINFORMATION); }
 }
 unsafe fn loop_messages() {
     let mut message: MSG = std::mem::zeroed();
     while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
         TranslateMessage(&message); DispatchMessageW(&message);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[test]
+    fn production_and_trial_are_separate_and_invalid_trial_never_falls_back() {
+        let base=std::env::temp_dir().join(format!("tdesk-capture-profile-{}",std::process::id()));
+        let production=base.join("TDesk").join("Profile");
+        let trial=base.join("tlauncher-native-trial-capture");
+        std::fs::create_dir_all(&production).unwrap();std::fs::create_dir_all(&trial).unwrap();
+        let local=Some(base.clone().into_os_string());
+        assert_eq!(capture_root(None,local.clone()),Some(production));
+        assert!(capture_root(Some(trial.clone().into_os_string()),local.clone()).is_none());
+        std::fs::write(trial.join(".tlauncher-native-trial"),b"tlauncher-native isolated profile v1\n").unwrap();
+        assert_eq!(capture_root(Some(trial.clone().into_os_string()),local.clone()),Some(trial));
+        assert!(capture_root(Some("relative".into()),local.clone()).is_none());
+        assert!(capture_root(Some("".into()),local).is_none());
+        assert!(capture_root(None,None).is_none());
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -145,11 +145,26 @@ static int phase3Contracts(std::ostream& report,const std::filesystem::path& evi
         if(!jumplist::browserTasks(L"chrome.exe",L"--app=https://example.test").vuoto()||!jumplist::browserTasks(L"unrelated.exe",L"").vuoto())return 221;
         const auto classes=std::wstring(tlauncher::registry())+L"\\FileManagerClassesFixture";
         filemanager::setText(classes+L"\\Directory\\shell",L"",L"PreviousDirectory");
+        filemanager::setText(classes+L"\\Directory\\shell\\open\\command",L"",L"previous-folder-manager \"%1\"");
+        filemanager::setText(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute",L"{PreviousDelegate}");
         if(!filemanager::setDefault(true,classes)||!filemanager::isDefault(classes)||!filemanager::setDefault(true,classes))return 222;
+        if(filemanager::rawDefault(classes+L"\\Directory\\shell\\open\\command")!=filemanager::command()||!appcatalog::read(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute").empty())return 225;
         if(!filemanager::setDefault(false,classes)||filemanager::rawDefault(classes+L"\\Directory\\shell")!=L"PreviousDirectory"||!filemanager::rawDefault(classes+L"\\Folder\\shell").empty())return 222;
+        if(filemanager::rawDefault(classes+L"\\Directory\\shell\\open\\command")!=L"previous-folder-manager \"%1\""||appcatalog::read(classes+L"\\Directory\\shell\\open\\command",L"DelegateExecute")!=L"{PreviousDelegate}")return 225;
         if(!filemanager::setDefault(true,classes))return 222;
         filemanager::setText(classes+L"\\Directory\\shell",L"",L"AnotherManager");
+        filemanager::setText(classes+L"\\Directory\\shell\\open\\command",L"",L"AnotherManager");
         if(!filemanager::setDefault(false,classes)||filemanager::rawDefault(classes+L"\\Directory\\shell")!=L"AnotherManager")return 222;
+        if(filemanager::rawDefault(classes+L"\\Directory\\shell\\open\\command")!=L"AnotherManager")return 225;
+        const auto config=evidence/L"companion-settings-fixture";std::filesystem::create_directories(config);
+        const std::string original="# owner settings\ndock_enabled = false\nrun_in_background = false\nview = \"details\"\n[custom]\nlabel = \"Owner\"\n";
+        {std::ofstream out(config/L"settings.toml",std::ios::binary);out<<original;}
+        if(!filemanager::preparePreferences(config))return 226;
+        std::ifstream prefs(config/L"settings.toml");std::string optimized((std::istreambuf_iterator<char>(prefs)),{});
+        if(optimized.find(original)==std::string::npos||optimized.find("directlook_enabled = false\n")==std::string::npos||optimized.find("quick_search = false\n")==std::string::npos||!std::filesystem::exists(config/L"settings.before-tdesk-light.toml"))return 226;
+        if(!filemanager::preparePreferences(config))return 226;
+        std::ifstream prefsAgain(config/L"settings.toml");if(std::string((std::istreambuf_iterator<char>(prefsAgain)),{})!=optimized)return 226;
+        report<<"FILE_MANAGER_DIRECT_OPEN_DELEGATE_BACKUP_AND_EXTERNAL_CHOICE=PASS\nCOMPANION_LIGHT_DEFAULTS_PRESERVE_OWNER_TOML_AND_ARE_IDEMPOTENT=PASS\n";
         for(const auto& input:std::vector<std::wstring>{L"",L"C:\\folder with spaces\\",L"Tiếng Việt \\\"quoted\\\""}){
             const auto line=L"fixture.exe "+filemanager::quote(input);int count=0;auto args=CommandLineToArgvW(line.c_str(),&count);
             const bool valid=args&&count==2&&args[1]==input;if(args)LocalFree(args);if(!valid)return 223;

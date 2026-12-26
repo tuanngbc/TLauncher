@@ -27,6 +27,8 @@ try {
  $prefs=Join-Path $profile 'companions\rustyfiles\settings.toml'
  if(!(Test-Path $prefs) -or (Get-Content $prefs -Raw) -notmatch 'dock_enabled\s*=\s*false'){throw 'Companion preferences are not isolated with Dock disabled'}
  if((Get-Content $prefs -Raw) -notmatch 'run_in_background\s*=\s*false'){throw 'On-demand companion must not enable resident background mode'}
+ foreach($key in @('directlook_enabled','quick_search')){if((Get-Content $prefs -Raw) -notmatch ($key+'\s*=\s*false')){throw "Unrequested background utility is enabled: $key"}}
+ if(@($companion|Where-Object {$_.CommandLine -match '--directlook|--quick-search'}).Count){throw 'Unrequested preview/search companion process was started'}
  if(!$window[0].CloseMainWindow()){throw 'Companion graceful close request failed'}
  if(!$window[0].WaitForExit(15000)){throw 'Companion remains resident after closing its last window'}
  @('RUSTYFILES_ACTUAL_PORTABLE_WINDOW=PASS','RUSTYFILES_ISOLATED_PREFERENCES=PASS','RUSTYFILES_NO_SECOND_DESKTOP_SHELL=PASS','RUSTYFILES_GRACEFUL_CLOSE_NO_RESIDENT_WINDOW_PROCESS=PASS','ARCHIVE_EXTRACTION_VISUAL_OWNER_UAT=PENDING')|Set-Content (Join-Path $Evidence 'file-manager-runtime.txt') -Encoding UTF8

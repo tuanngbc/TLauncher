@@ -3878,6 +3878,11 @@ static LRESULT CALLBACK suTasto(int code, WPARAM w, LPARAM l) {
                 if (!giu) gFrecciaPresa = 0;
                 return 1;
             }
+            if(gWinGiu&&giu&&k->vkCode=='E'&&viva&&filemanager::defaultShortcut.load()&&
+               !(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!(GetAsyncKeyState(VK_CONTROL)&0x8000)&&!(GetAsyncKeyState(VK_MENU)&0x8000)){
+                gFrecciaPresa='E';gWinConAltro=true;gWinMaschera=true;
+                PostMessageW(gMessaggi,WM_APP+67,0,0);return 1;
+            }
             if (gWinGiu && giu && (k->vkCode == VK_UP || k->vkCode == VK_DOWN) && viva && gLauncherTasto &&
                 !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
                 const HWND f = gFgZoom.load();
@@ -4347,6 +4352,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case WM_APRI_LAUNCHER: if (gDockOk) gDock.apriLauncher(); return 0;
+        case WM_APP+67: if(!filemanager::open())ShellExecuteW(nullptr,L"open",L"explorer.exe",nullptr,nullptr,SW_SHOWNORMAL);return 0;
         case WM_HOTKEY:
             if(gImpostazioni.capturingShortcut()){
                 gImpostazioni.captureChord({UINT(LOWORD(l))&UINT(MOD_CONTROL|MOD_SHIFT|MOD_ALT|MOD_WIN),UINT(HIWORD(l))});return 0;
@@ -4799,6 +4805,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     const std::wstring quitIdentity=std::wstring(L"TDesk.Profile.")+
         (tlauncher::trial() ? tlauncher::profile() : L"Production");
     if(openFileManager){LocalFree(argv);return filemanager::open(fileManagerFolder,true)?0:4;}
+    filemanager::defaultShortcut=filemanager::enabled()&&filemanager::isDefault();
     if (quit) {
         if (HWND target=FindWindowW(L"TLauncher.Native.Messaggi", nullptr))
             if(GetPropW(target,quitIdentity.c_str())) PostMessageW(target, WM_CLOSE, 0, 0);
