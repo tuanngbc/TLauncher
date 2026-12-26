@@ -4,7 +4,8 @@ if($env:GITHUB_ACTIONS -ne 'true'){throw 'Hosted-only actual capture runtime ver
 Add-Type @'
 using System;using System.Runtime.InteropServices;
 public static class CaptureRuntime {
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
+ public static IntPtr Window(string cls){return FindWindow(cls,null);}
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
@@ -24,7 +25,7 @@ $hostProcess=$null;$children=[Collections.Generic.List[object]]::new();$results=
 function Wait-Selector([object]$ExpectedProcess){
  $until=[DateTime]::UtcNow.AddSeconds(25)
  do{
-  $h=[CaptureRuntime]::FindWindow('TLauncherCaptureSelection',$null)
+  $h=[CaptureRuntime]::Window('TLauncherCaptureSelection')
   if($h -ne [IntPtr]::Zero -and [CaptureRuntime]::IsWindowVisible($h)){
    [uint32]$childId=0;$null=[CaptureRuntime]::GetWindowThreadProcessId($h,[ref]$childId)
    $p=Get-Process -Id $childId
@@ -53,7 +54,7 @@ try {
  $env:LOCALAPPDATA=$oldLocal;$env:TLAUNCHER_NATIVE_TRIAL_DIR=$trial
  $hostProcess=Start-Process -FilePath $Exe -ArgumentList ('--trial-dir "'+$trial+'" --log') -PassThru
  $until=[DateTime]::UtcNow.AddSeconds(30)
- do{if($hostProcess.HasExited){throw 'Native host exited before capture hotkey test'};if([CaptureRuntime]::FindWindow('TLauncher.Native.Messaggi',$null) -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $until)
+ do{if($hostProcess.HasExited){throw 'Native host exited before capture hotkey test'};if([CaptureRuntime]::Window('TLauncher.Native.Messaggi') -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $until)
  Start-Sleep -Milliseconds 1200
  foreach($key in @([byte]83,[byte]82)){[CaptureRuntime]::Shortcut($key);Wait-Selector $null}
  $results.Add('NATIVE_REGISTERED_SCREENSHOT_AND_RECORDER_HOTKEY_DISPATCH=PASS')
