@@ -52,6 +52,14 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
     auto pump=[&](int milliseconds){ULONGLONG until=GetTickCount64()+milliseconds;do{ciPump(8);gDock.ciBorder();if(gDock.serveFotogramma())gDock.disegna(vetro::secondi(),false);}while(GetTickCount64()<until);};
     auto await=[&](auto condition){const ULONGLONG until=GetTickCount64()+6000;do{pump(20);if(condition())return true;}while(GetTickCount64()<until);return false;};
     {
+        HWND control=gDock.ciOpenControl();
+        if(!control||!await([&]{RECT r{};return GetWindowRect(control,&r)&&r.right-r.left>=int(400*GetDpiForWindow(control)/96.f);}))return 225;
+        pump(350);
+        if(!phase3Snapshot(control,evidence/L"control-center-wide-tray-hosted.bmp"))return 225;
+        gDock.ciHideControl();SetForegroundWindow(source);pump(100);
+        report<<"CONTROL_CENTER_ACTUAL_WIDE_NATIVE_WINDOW=PASS\nCONTROL_CENTER_NATIVE_TRAY_VISUAL_OWNER_UAT=PENDING\n";
+    }
+    {
         HWND second=CreateWindowW(L"STATIC",L"Second browser window fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,360,220,300,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         if(!second)return 220;
         SetForegroundWindow(source);pump(50);
@@ -129,6 +137,27 @@ static int phase3DockContracts(std::ostream& report,const std::filesystem::path&
 }
 static int phase3Contracts(std::ostream& report,const std::filesystem::path& evidence) {
     if(int result=phase3ShortcutContracts(report))return result;
+    {
+        const auto tasks=jumplist::browserTasks(L"C:\\Program Files\\Chrome\\chrome.exe",L"--profile-directory=\"Work profile\"");
+        if(tasks.categorie.size()!=1||tasks.categorie[0].voci.size()!=2)return 221;
+        if(tasks.categorie[0].voci[0].argomenti!=L"--profile-directory=\"Work profile\" --new-window"||
+           tasks.categorie[0].voci[1].argomenti!=L"--profile-directory=\"Work profile\" --incognito --new-window")return 221;
+        if(!jumplist::browserTasks(L"chrome.exe",L"--app=https://example.test").vuoto()||!jumplist::browserTasks(L"unrelated.exe",L"").vuoto())return 221;
+        const auto classes=std::wstring(tlauncher::registry())+L"\\FileManagerClassesFixture";
+        filemanager::setText(classes+L"\\Directory\\shell",L"",L"PreviousDirectory");
+        if(!filemanager::setDefault(true,classes)||!filemanager::isDefault(classes)||!filemanager::setDefault(true,classes))return 222;
+        if(!filemanager::setDefault(false,classes)||filemanager::rawDefault(classes+L"\\Directory\\shell")!=L"PreviousDirectory"||!filemanager::rawDefault(classes+L"\\Folder\\shell").empty())return 222;
+        if(!filemanager::setDefault(true,classes))return 222;
+        filemanager::setText(classes+L"\\Directory\\shell",L"",L"AnotherManager");
+        if(!filemanager::setDefault(false,classes)||filemanager::rawDefault(classes+L"\\Directory\\shell")!=L"AnotherManager")return 222;
+        for(const auto& input:std::vector<std::wstring>{L"",L"C:\\folder with spaces\\",L"Tiếng Việt \\\"quoted\\\""}){
+            const auto line=L"fixture.exe "+filemanager::quote(input);int count=0;auto args=CommandLineToArgvW(line.c_str(),&count);
+            const bool valid=args&&count==2&&args[1]==input;if(args)LocalFree(args);if(!valid)return 223;
+        }
+        const std::vector<traybridge::Item> icons{{L"Steam",{1,2,3}},{L"Telegram (2 unread)",{4,5,6}}};
+        if(traybridge::match(icons,L"steam")!=std::vector<int>({1,2,3})||traybridge::match(icons,L"Telegram")!=std::vector<int>({4,5,6})||!traybridge::match({{L"App",{1}},{L"App",{2}}},L"App").empty()||traybridge::invoke({},true))return 224;
+        report<<"CHROME_TASKBAR_TASKS_KEEP_PINNED_PROFILE_ARGUMENTS=PASS\nFILE_MANAGER_DEFAULT_ASSOCIATION_BACKUP_IDEMPOTENCE_AND_ROLLBACK=PASS\nFILE_MANAGER_PRESERVES_LATER_EXTERNAL_DEFAULT=PASS\nFILE_MANAGER_WINDOWS_ARGUMENT_ROUNDTRIP=PASS\nTRAY_LIVE_IDENTITY_MATCH_REJECTS_AMBIGUOUS_TARGETS=PASS\nTRAY_NATIVE_APPLICATION_MENU_OWNER_UAT=PENDING\n";
+    }
     {
         // Actual multi-resolution ICO: the red 16px frame precedes a green 128px
         // frame. Selecting frame zero would pass a size test but use wrong art.

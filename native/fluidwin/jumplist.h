@@ -14,6 +14,7 @@
 // file i cui comandi aprono lo stesso eseguibile della finestra, fra quelli che nessun'altra app del dock ha gia' preso.
 #pragma once
 #include "tlauncher_identity.h"
+#include "testi.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -56,6 +57,22 @@ struct Elenco {
     std::vector<Categoria> categorie;
     bool vuoto() const { for (const auto& c : categorie) for (const auto& v : c.voci) if (!v.separatore) return false; return true; }
 };
+
+// Chromium publishes these same tasks to the taskbar, but may not have written
+// its per-profile Jump List yet. Preserve the pin's profile arguments, never
+// borrow another profile's destination file just because the EXE matches.
+inline Elenco browserTasks(const std::wstring& exe,const std::wstring& arguments) {
+    auto name=std::filesystem::path(exe).filename().wstring();
+    for(auto& c:name)c=(wchar_t)towlower(c);
+    if(name!=L"chrome.exe"||arguments.find(L"--app")!=std::wstring::npos)return {};
+    Categoria category;category.compiti=true;
+    for(bool privateWindow:{false,true}){
+        Comando task;task.titolo=privateWindow?testi::t(L"Nuova finestra in incognito",L"New incognito window"):testi::t(L"Nuova finestra",L"New window");
+        task.percorso=exe;task.argomenti=arguments+(arguments.empty()?L"":L" ")+(privateWindow?L"--incognito --new-window":L"--new-window");
+        category.voci.push_back(std::move(task));
+    }
+    Elenco result;result.categorie.push_back(std::move(category));return result;
+}
 
 // identificativo del file di un AppUserModelID (vedi in cima)
 inline uint64_t idApp(std::wstring aumid) {

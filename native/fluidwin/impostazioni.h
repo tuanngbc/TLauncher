@@ -13,6 +13,7 @@
 #include "desktop_clock.h"
 #include "shortcuts.h"
 #include "app_organization.h"
+#include "file_manager.h"
 #include "../wallpaper/settings.h"
 #include <shellapi.h>   // DragAcceptFiles: il pacchetto di cursori si trascina nella finestra
 #include <windowsx.h>
@@ -1061,6 +1062,14 @@ private:
     }
 
     void clic(int id) {
+        if(id>=6280&&id<=6282){
+            if(id==6280)filemanager::open(L"",true);
+            if(id==6281){const bool next=!filemanager::enabled();if(!next)filemanager::setDefault(false);filemanager::enable(next);}
+            if(id==6282&&filemanager::available()){
+                if(!filemanager::setDefault(!filemanager::isDefault()))MessageBoxW(v.fin,testi::t(L"Operazione non riuscita",L"Operation failed"),L"TDesk",MB_OK|MB_ICONWARNING);
+            }
+            disegna();return;
+        }
         if((id>=Z_NUMBER&&id<Z_NUMBER+int(cursori.size()))||
            (id>=Z_DEFAULT&&id<Z_DEFAULT+int(cursori.size()))){
             const bool reset=id>=Z_DEFAULT;
@@ -1667,6 +1676,17 @@ private:
                 v.testo(nomeL, fCentro, r, inkS);
             }
             y += 104 * d;
+            {
+                const D2D1_RECT_F card{L,y,R,y+124*d};riquadro(card,false);
+                v.testo(L"RustyFiles",fVoce,{L+16*d,y+8*d,R-16*d,y+34*d},inkS);
+                const bool available=filemanager::available();
+                const std::wstring labels[]={testi::t(L"Apri gestione file",L"Open file manager"),
+                    std::wstring(filemanager::enabled()?L"☑ ":L"☐ ")+testi::t(L"Usa in TDesk",L"Use in TDesk"),
+                    std::wstring(filemanager::isDefault()?L"☑ ":L"☐ ")+testi::t(L"Gestore cartelle predefinito",L"Default folder manager")};
+                for(int i=0;i<3;++i){D2D1_RECT_F hit{L+16*d,y+(36+26*i)*d,R-16*d,y+(60+26*i)*d};
+                    if(available)zone.push_back({hit,6280+i});v.testo(labels[i],fSotto,hit,available?inkS:tenueS);}
+                y+=132*d;
+            }
             {   // angoli (1.3.0, Fase 3): dock, notch, pannelli, menu e finestre di FluidWin; tre scelte
                 const D2D1_RECT_F ra = {L, y, R, y + 64 * d};
                 riquadro(ra, false);

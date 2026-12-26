@@ -7,6 +7,13 @@ inline const wchar_t* chinese(const wchar_t* english) {
     if(!english||!*english)return english;
     static const std::unordered_map<std::wstring_view,const wchar_t*> entries{
     {L"Windows context menu",L"Windows 右键菜单"},
+    {L"New incognito window",L"新建无痕窗口"},
+    {L"Operation failed",L"操作失败"},
+    {L"File manager",L"文件管理器"},
+    {L"Open file manager",L"打开文件管理器"},
+    {L"Use in TDesk",L"在 TDesk 中使用"},
+    {L"Default folder manager",L"默认文件夹管理器"},
+    {L"Open Windows tray to load icons",L"打开 Windows 托盘以加载图标"},
     {L"Change icon",L"更换图标"},
     {L"Restore default icon",L"恢复默认图标"},
     {L" cursors",L" 个指针"},

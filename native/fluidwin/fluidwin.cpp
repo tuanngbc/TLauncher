@@ -764,6 +764,7 @@ static bool haSegni(HWND h) {
 // con il processo del guardiano; la finestra tiene il suo segno e ci riprova il prossimo avvio di FluidWin.
 // Fuori dal guardiano (uscita, crash, avvio) resta tutto sul thread che chiama, come prima
 static void ripristinaTutte(bool conLimite = false) {
+    filemanager::restoreTrialDefault();
     cursori::ripristinaSeServe();   // cursori di FluidWin rimasti da un FluidWin caduto: tornano quelli di Windows
     affianca::rimettiSnap();        // Snap di Windows spento da un FluidWin caduto (segno SnapDaRimettere): torna acceso
     ripristinaBarra();
@@ -4766,9 +4767,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int argc=0;
     wchar_t** argv=CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 2;
-    bool quit=false, explicitTrial=false;int startupChange=-1;
+    bool quit=false, explicitTrial=false,openFileManager=false;std::wstring fileManagerFolder;int startupChange=-1;
     for(int i=1;i<argc;++i) {
         if (!wcscmp(argv[i],L"--quit")) quit=true;
+        if (!wcscmp(argv[i],L"--file-manager")){openFileManager=true;if(i+1<argc)fileManagerFolder=argv[++i];}
         if (!wcscmp(argv[i],L"--startup-enable")) startupChange=1;
         if (!wcscmp(argv[i],L"--startup-disable")) startupChange=0;
         if (!wcscmp(argv[i],L"--trial-dir")) {
@@ -4796,6 +4798,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     const std::wstring quitIdentity=std::wstring(L"TDesk.Profile.")+
         (tlauncher::trial() ? tlauncher::profile() : L"Production");
+    if(openFileManager){LocalFree(argv);return filemanager::open(fileManagerFolder,true)?0:4;}
     if (quit) {
         if (HWND target=FindWindowW(L"TLauncher.Native.Messaggi", nullptr))
             if(GetPropW(target,quitIdentity.c_str())) PostMessageW(target, WM_CLOSE, 0, 0);

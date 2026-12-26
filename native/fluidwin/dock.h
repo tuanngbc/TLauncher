@@ -27,6 +27,8 @@
 #include "raggio.h"
 #include "sistema.h"
 #include "resource_readout.h"
+#include "tray_bridge.h"
+#include "file_manager.h"
 #include "vetro.h"
 #include "motion.h"
 #include "gpu.h"
@@ -381,6 +383,8 @@ public:
     void ciBorder(){controllaBordo();}
     void ciAppearance(int radius,bool dark){dockRadius=radius;coloreAuto=false;fondoScuro=dark;coloreFondo=dark?D2D1::ColorF(.12f,.12f,.14f):D2D1::ColorF(1,1,1);dirty=true;}
     void ciRestoreAppearance(){dockRadius=-1;coloreAuto=true;dirty=true;}
+    HWND ciOpenControl(){apriCentro(P_CONTROLLO);return pannello;}
+    void ciHideControl(){nascondiSchede();}
     bool ciGroupClick(HWND first,HWND second){
         Voce fixture;fixture.avvio=L"group-click-fixture";fixture.finestre={first,second};
         voci.push_back(std::move(fixture));const int index=int(voci.size()-1);
@@ -721,10 +725,10 @@ public:
             }
             if (adesso() - wlCercataT > 10) { wlCercataT = adesso(); wlan.cerca(); }
         }
-        const bool resourcesVisible=attivo&&pannelloTipo==P_CONTROLLO&&!pChiusura&&
-            !nascostoSchermoIntero&&altezzaMassimaP()>=std::round((468+48*righeControllo())*dpi);
-        if(resourcesVisible){if(resourceReadout.update())pDirty=true;}
-        else resourceReadout.stop();
+        // Resource counters were removed from Control Center. Do not keep their
+        // PDH/GPU/network sampling alive for an invisible display.
+        resourceReadout.stop();
+        if(pannelloTipo==P_CONTROLLO&&!pChiusura&&conteggioTimer%20==0)leggiAppSfondo();
         // centro di controllo aperto: il tempo del timer e lo stato del microfono si aggiornano
         if (pannelloTipo == P_CONTROLLO && (comodita::timerAttivo() || comodita::timerSuona() || sensori::Sensori::io().versione != versioneSensoriCentro
                                             || sensori::Sensori::io().versioneTempo != versioneTempoCentro)) {
@@ -3269,7 +3273,7 @@ private:
     std::unordered_map<std::wstring, ID2D1Bitmap1*> iconeN;   // per AppUserModelID (nullptr = provata, nessuna icona)
     std::unordered_map<std::wstring, std::wstring> iconeNDaExe;   // eseguibile chiesto al posto dell'AppUserModelID -> AppUserModelID
     IDWriteTextFormat* fmtGrande = nullptr;
-    struct AppSfondo { std::wstring nome, exe, avvio, chiaveReg; ID2D1Bitmap* icona = nullptr; };
+    struct AppSfondo { std::wstring nome, exe, avvio, chiaveReg; ID2D1Bitmap* icona = nullptr; std::vector<int> trayRuntime; };
     struct Elemento { D2D1_RECT_F r; Azione azione; int indice; };
 
     HWND pannello = nullptr, vetroPannello = nullptr;
@@ -3637,6 +3641,12 @@ private:
     void pannelloWindows();
 
     void apriAppSfondo(const AppSfondo& a);
+    void azioneTray(const AppSfondo& a,bool context){
+        const auto identity=a.trayRuntime;
+        if(identity.empty()){chiudiPannello();pannelloWindows();return;}
+        chiudiPannello();auto ok=std::make_shared<bool>(false);
+        inSottofondo([identity,context,ok]{*ok=traybridge::invoke(identity,context);},[this,ok]{if(!*ok)pannelloWindows();});
+    }
 
     void eseguiPannello(const Elemento& e);
 
@@ -4036,6 +4046,7 @@ private:
         if (v.avvio == AVVIO_CONTROLLO) { apriCentro(P_CONTROLLO); return; }
         if (v.avvio == AVVIO_PILA) { apriPila(v); return; }
         if (v.avvio == AVVIO_CESTINO) { ShellExecuteW(nullptr, L"open", L"shell:RecycleBinFolder", nullptr, nullptr, SW_SHOWNORMAL); return; }
+        if(filemanager::enabled()&&minuscolo(std::filesystem::path(v.exe).filename().wstring())==L"explorer.exe"&&filemanager::open())return;
         if (v.finestre.empty()) {
             segnaLancio(v);   // la sua prima finestra uscira' dall'icona col genio
             ShellExecuteW(nullptr, L"open", daAprire(v).c_str(), argomentiDaAprire(v), nullptr, SW_SHOWNORMAL);
@@ -4332,11 +4343,13 @@ private:
             }
             if (vv.size() > 1) vv.push_back(menu::separatore());
             vv.push_back(menu::voce(testi::t(L"Impostazioni di TLauncher…", L"TLauncher settings…"), 1));
+            if(filemanager::available())vv.push_back(menu::voce(testi::t(L"Gestione file",L"File manager"),11));
             // (con la barra di Windows nascosta l'icona nell'area di notifica non si vede: qui l'uscita si trova, #16)
             if (esci) vv.push_back(menu::voce(testi::t(L"Esci da TLauncher", L"Quit TLauncher"), 4));
             const int s = (int)menu::mostra(vv, puntoMenu(pt), icone, lato == 0);
             if (sub) DestroyMenu(sub);
             if (s == 1 && impostazioni) impostazioni(nullptr);
+            else if(s==11)filemanager::open(L"",true);
             else if (s == 4 && esci) esci();
             else if (s == 2) mostraDesktop();
             else if (s == 3) ripristinaDesktop();
@@ -4354,7 +4367,7 @@ private:
             if (c) { auto x = menu::voce(testi::t(L"Svuota il cestino…", L"Empty Recycle Bin…"), 2); x.disattivata = !cestinoPieno; vv.push_back(menu::separatore()); vv.push_back(x); }
             SetForegroundWindow(icone);
             const int s = (int)menu::mostra(vv, puntoMenu(pt), icone, lato == 0);
-            if (s == 1) ShellExecuteW(nullptr, L"open", c ? L"shell:RecycleBinFolder" : cartellaDownload().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (s == 1&&!( !c&&filemanager::open(cartellaDownload()))) ShellExecuteW(nullptr, L"open", c ? L"shell:RecycleBinFolder" : cartellaDownload().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             if (s == 2) { SHEmptyRecycleBinW(icone, nullptr, 0); cestinoPieno = false; giroCestino = 0; dirty = true; }   // (chiede conferma Windows)
             return;
         }
@@ -4400,6 +4413,10 @@ private:
             }
             const char* come = "";
             jl = jumpList.per(ids, v.exe, altri, &come);   // (copia gia' pronta dal thread: niente file letti qui)
+            if(std::none_of(jl.categorie.begin(),jl.categorie.end(),[](const jumplist::Categoria& cat){return cat.compiti&&!cat.voci.empty();})){
+                auto defaults=jumplist::browserTasks(v.exe,v.argomenti);
+                for(auto& category:defaults.categorie)jl.categorie.push_back(std::move(category));
+            }
             jumpList.richiedi();                            // (e il thread ricontrolla, per la prossima volta)
             for (const auto& c : jl.categorie) {
                 const size_t prima = voci.size();

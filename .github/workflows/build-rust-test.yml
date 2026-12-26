@@ -167,6 +167,16 @@ jobs:
           cargo build --release --locked --bin TLauncherCapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item target/release/TLauncherCapture.exe native-build/
+      - name: Cache pinned on-demand file manager download
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tdesk-rustyfiles-1.3.4
+          key: rustyfiles-portable-1.3.4-df9e23ec6139bce9
+      - name: Prepare verified on-demand file manager
+        shell: pwsh
+        run: |
+          ./tools/fetch-file-manager.ps1
+          ./tests/file-manager-runtime.ps1 -Exe (Resolve-Path native-build/TLauncher.exe).Path -Evidence (Resolve-Path native-evidence).Path
       - name: Package immutable Native Base TEST
         shell: pwsh
         run: |
@@ -175,6 +185,7 @@ jobs:
           $dir=Join-Path 'dist' $name
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           Copy-Item native-build/TLauncher.exe (Join-Path $dir TDesk.exe)
+          Copy-Item native-build/file-manager (Join-Path $dir file-manager) -Recurse
           Copy-Item assets/branding/tdesk-v1.0.3 (Join-Path $dir branding) -Recurse
           if ('${{ github.ref }}' -in @('refs/heads/main','refs/tags/v1.0.3','refs/heads/codex/native-stage-spotlight-reengineering-v1.0.3')) {
             Copy-Item native-build/TLauncherCapture.exe $dir

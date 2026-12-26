@@ -46,7 +46,7 @@ inline auto Motore::pannelloDaDisegnare() const -> bool {
 }
 
 inline auto Motore::creaPannello(HINSTANCE inst) -> bool {
-    PWMAX = std::ceil(336 * dpi); PHMAX = std::ceil(760 * dpi);
+    PWMAX = std::ceil(std::min(448*dpi,std::max(240*dpi,float(schermo.right-schermo.left)-16*dpi))); PHMAX = std::ceil(760 * dpi);
     WNDCLASSW wp{}; wp.lpfnWndProc = procPannello; wp.hInstance = inst; wp.lpszClassName = L"TLauncher.Native.Pannello";
     wp.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wp);
@@ -105,7 +105,7 @@ inline auto Motore::apriPannello(int tipo) -> void {
         ordinaSchede(); usa(slot);
         return;
     }
-    if (tipo == P_CONTROLLO) { leggiUscita(); sis.avvia(); sis.rileggi(); }
+    if (tipo == P_CONTROLLO) { leggiUscita(); sis.avvia(); sis.rileggi();leggiAppSfondo(); }
     pannelloTipo = tipo; pChiusura = false; pT0 = adesso(); pK = -1;
     dirty = true;   // il dock risale subito con il pannello (aperto anche dal notch o da Win+N: senza, aspettava il suo timer)
     pSopra = pPremuto = -1; evidP.clear(); trascinaVolume = false; pMouseDentro = false;
@@ -145,7 +145,7 @@ inline auto Motore::apriPannello(int tipo) -> void {
 inline auto Motore::preparaVista(int tipo) -> void {
     if (tipo == P_SFONDO) leggiAppSfondo();   // l'elenco nuovo arriva dal thread e l'altezza si adatta
     else if (tipo == P_NOTIFICHE) chiediNotifiche();   // si apre subito con l'ultimo elenco, il nuovo arriva dal thread
-    else if (tipo == P_CONTROLLO) { leggiUscita(); sis.avvia(); sis.rileggi(); }
+    else if (tipo == P_CONTROLLO) { leggiUscita(); sis.avvia(); sis.rileggi();leggiAppSfondo(); }
     else if (tipo == P_MIXER) mix.leggi();
     else if (tipo == P_APPUNTI) versioneAppunti = appunti::Cronologia::io().versione;
     else if (tipo == P_WIFI) { wlan.avvia(); wlan.cerca(); wlCercataT = adesso(); copiaWifi(); }   // (il thread parte alla prima apertura)
@@ -291,7 +291,7 @@ inline auto Motore::controlloCompatto() const -> bool {
 #ifdef PROVA_COMPATTO
     return true;
 #endif
-    return std::round((556 + 52 * righeControllo()) * dpi) > altezzaMassimaP(); }
+    return std::round((542 + 52 * righeControllo()+44*std::max(1,std::min(3,int((appSfondo.size()+7)/8)))) * dpi) > altezzaMassimaP(); }
 // luminosita' e batteria: una riga in piu' solo se il monitor si regola e se c'e' una batteria. Le conta anche
 // controlloCompatto. Su uno schermo cosi' basso che nemmeno la versione compatta ci sta con tutte e due (720p al
 // 125%) la luminosita' lascia il posto alla batteria: sul portatile la si regola anche coi tasti
@@ -303,9 +303,8 @@ inline auto Motore::rigaLuminosita() const -> bool {
 inline auto Motore::righeControllo() const -> int { return (rigaLuminosita() ? 1 : 0) + (rigaBatteria() ? 1 : 0); }
 inline auto Motore::altezzaControllo() const -> float {
     const int righe = righeControllo();
-    if (!controlloCompatto()) return std::round((556 + 52 * righe) * dpi);
-    const float withMetrics = std::round((468 + 48 * righe) * dpi);
-    return withMetrics <= altezzaMassimaP() ? withMetrics : std::round((430 + 48 * righe) * dpi);
+    const int rows=controlloCompatto()?1:std::max(1,std::min(3,int((appSfondo.size()+7)/8)));
+    return std::min(altezzaMassimaP(),std::round(((controlloCompatto()?454:542)+ (controlloCompatto()?48:52)*righe+44*rows)*dpi));
 }
 
 inline auto Motore::nascondiPannello() -> void {
@@ -1378,24 +1377,25 @@ inline auto Motore::disegnaControllo(bool scuro, D2D1_COLOR_F ink) -> void {
         pennello->SetColor({ink.r, ink.g, ink.b, ink.a * 0.75f});
         scrivi(nomi[i], fmtNome, {cx - 40 * dpi, cy + rc + 4 * dpi, cx + 40 * dpi, cy + rc + 22 * dpi});
     }
-    if(altezzaMassimaP()>=std::round((468+48*righeControllo())*dpi)){
-        const auto& metrics=resourceReadout.values();
-        const auto pct=[](int v){return v<0?std::wstring(L"—"):std::to_wstring(v)+L"%";};
-        const auto rate=[](double v){
-            if(v<0)return std::wstring(L"—");
-            wchar_t text[30]{};
-            if(v>=1000000)swprintf(text,30,L"%.1f MB/s",v/1000000);
-            else if(v>=1000)swprintf(text,30,L"%.1f KB/s",v/1000);
-            else swprintf(text,30,L"%.0f B/s",v);
-            return std::wstring(text);
-        };
-        const auto load=L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram)+L"   GPU "+pct(metrics.gpu);
-        const auto network=L"↓ "+rate(metrics.down)+L"     ↑ "+rate(metrics.up);
-        const float top=y+(cp?70:78)*dpi;
-        pennello->SetColor(ink);
-        scrivi(load,fmtSotto,{16*dpi,top,PW-16*dpi,top+16*dpi});
-        scrivi(network,fmtSotto,{16*dpi,top+16*dpi,PW-16*dpi,top+32*dpi});
+    // Live notification icons are visible here, not hidden behind another page.
+    const float top=y+(cp?70:78)*dpi;
+    pennello->SetColor(ink);
+    std::wstring trayCaption=testi::t(L"In background",L"In background");
+    const D2D1_RECT_F more{PW-116*dpi,top,PW-16*dpi,top+22*dpi};
+    evidenzia(aggiungi(more,A_TUTTE,0),more,scuro,4*dpi);
+    scrivi(testi::t(L"Mostra tutte",L"Show all"),fmtSotto,more);
+    const int limit=cp?8:24;const float cell=(PW-32*dpi)/8;
+    for(int i=0;i<std::min(limit,int(appSfondo.size()));++i){
+        const float left=16*dpi+(i%8)*cell,cy=top+22*dpi+(i/8)*44*dpi;
+        const D2D1_RECT_F hit{left,cy,left+cell,cy+42*dpi};
+        const int index=aggiungi(hit,A_APP,i);evidenzia(index,hit,scuro,5*dpi);
+        if(index==pSopra)trayCaption=appSfondo[i].nome;
+        const float cx=left+cell/2,edge=(index==pPremuto?13.f:15.f)*dpi;
+        if(appSfondo[i].icona)dc->DrawBitmap(appSfondo[i].icona,{cx-edge,cy+6*dpi,cx+edge,cy+6*dpi+2*edge},1,D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR);
+        else {pennello->SetColor(ink);dc->DrawEllipse({{cx,cy+21*dpi},10*dpi,10*dpi},pennello,1.5f*dpi);}
     }
+    pennello->SetColor(ink);scrivi(trayCaption,fmtSotto,{16*dpi,top,PW-116*dpi,top+22*dpi});
+    if(appSfondo.empty())scrivi(testi::t(L"Apri il pannello di Windows",L"Open Windows tray to load icons"),fmtSotto,{16*dpi,top+22*dpi,PW-16*dpi,top+60*dpi});
 
 }
 
@@ -1753,8 +1753,8 @@ inline auto Motore::leggiAppSfondo() -> void {
         // pannello aperto: si allunga o si accorcia con le righe di icone (il bordo in basso resta fermo)
         const int s = slotCorrente;
         usa(0);
-        if (pannelloTipo == P_SFONDO && !pChiusura) {
-            const float nuova = altezzaVista(P_SFONDO);
+        if ((pannelloTipo == P_SFONDO||pannelloTipo==P_CONTROLLO) && !pChiusura) {
+            const float nuova = altezzaVista(pannelloTipo);
             if (nuova != PH) { PH = nuova; pAnimazione = true; }   // con la molla, dal bordo in basso
             pSopra = pPremuto = -1; evidP.clear(); pDirty = true;
         }
@@ -1770,6 +1770,7 @@ inline auto Motore::altezzaSfondo() const -> float {
 }
 
 inline auto Motore::elencaAppSfondo() -> std::vector<AppSfondo> {
+    const auto trayItems=traybridge::enumerate();
     std::unordered_set<std::wstring> attivi;
     HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
@@ -1795,10 +1796,11 @@ inline auto Motore::elencaAppSfondo() -> std::vector<AppSfondo> {
             if (RegGetValueW(k, sub, L"ExecutablePath", RRF_RT_REG_SZ, nullptr, percorso, &sz) != ERROR_SUCCESS) continue;
             const std::wstring exe = minuscolo(risolviCartella(percorso));
             if (!attivi.count(exe) || exe == dirWin + L"explorer.exe") continue;   // explorer: volume, rete... gia' nell'isola
-            if (std::any_of(nuove.begin(), nuove.end(), [&](const AppSfondo& a) { return a.exe == exe; })) continue;
             AppSfondo a; a.exe = exe;
             wchar_t tip[256] = L""; DWORD ts = sizeof(tip);
             RegGetValueW(k, sub, L"InitialTooltip", RRF_RT_REG_SZ, nullptr, tip, &ts);
+            a.trayRuntime=traybridge::match(trayItems,tip);
+            if(a.trayRuntime.empty()||std::any_of(nuove.begin(),nuove.end(),[&](const AppSfondo& old){return old.trayRuntime==a.trayRuntime;}))continue;
             a.nome = exe == proprio ? L"TLauncher" : exe.find(L"securityhealthsystray") != std::wstring::npos ? testi::t(L"Sicurezza di Windows", L"Windows Security") : nomeDaTooltip(tip);
             if (a.nome.empty()) a.nome = nomeExe(exe);
             a.chiaveReg = sub;   // l'icona la chiede poi il thread principale
@@ -1881,7 +1883,7 @@ inline auto Motore::apriAppSfondo(const AppSfondo& a) -> void {
 
 inline auto Motore::eseguiPannello(const Elemento& e) -> void {
     switch (e.azione) {
-        case A_APP:          chiudiPannello(); if (e.indice < (int)appSfondo.size()) apriAppSfondo(appSfondo[e.indice]); break;
+        case A_APP:          if (e.indice>=0&&e.indice < (int)appSfondo.size()){const auto app=appSfondo[e.indice];azioneTray(app,false);} break;
         case A_TUTTE:        chiudiPannello(); pannelloWindows(); break;
         // Wi-Fi e Bluetooth: interruttori (se la scheda c'e'); il tasto destro apre comunque le impostazioni
         case A_RETE:
@@ -2084,17 +2086,8 @@ inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l)
             if (e >= 0 && d->elementi[e].azione == A_RETE) { d->chiudiPannello(); apriPagina(L"ms-settings:network-status"); return 0; }
             if (e >= 0 && d->elementi[e].azione == A_BLUETOOTH) { d->chiudiPannello(); apriPagina(L"ms-settings:bluetooth"); return 0; }
             if (e < 0 || d->elementi[e].azione != A_APP) return 0;
-            POINT pt{(LONG)x, (LONG)y}; ClientToScreen(h, &pt);
             const int indice = d->elementi[e].indice;
-            const std::wstring exe = indice >= 0 && indice < (int)d->appSfondo.size() ? d->appSfondo[indice].exe : L"";
-            const int s = (int)d->menuScheda({menu::voce(testi::t(L"Apri", L"Open"), 1), menu::separatore(),
-                                               menu::voce(testi::t(L"Altre opzioni (pannello di Windows)", L"More options (Windows panel)"), 2)}, pt, h);
-            // nel frattempo l'elenco puo' essere stato riletto (in ordine di nome): si ritrova la stessa app
-            if (s == 1) {
-                for (size_t k = 0; k < d->appSfondo.size(); k++)
-                    if (d->appSfondo[k].exe == exe) { d->eseguiPannello(Elemento{{}, A_APP, (int)k}); break; }
-            }
-            else if (s == 2) { d->chiudiPannello(); d->pannelloWindows(); }
+            if(indice>=0&&indice<int(d->appSfondo.size())){const auto app=d->appSfondo[indice];d->azioneTray(app,true);}
             return 0;
         }
         case WM_MOUSEWHEEL:
